@@ -2,33 +2,130 @@
 
 # 🎨 Yora Paint
 
-**A snappy, lightweight local image & thumbnail editor crafted for YouTube Shorts and Long-Form covers.**
+**Zero-dependency local image & thumbnail editor built for YouTube Shorts and Long-Form covers.**
 
-![Version](https://img.shields.io/badge/version-v1.8.1-06b6d4?style=for-the-badge)
-![Engine](https://img.shields.io/badge/Canvas-HTML5_2D_60FPS-f59e0b?style=for-the-badge)
-![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white)
-![License](https://img.shields.io/badge/license-MIT-10b981?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.9-38BDF8?style=for-the-badge&labelColor=0B132B)
+![Dependencies](https://img.shields.io/badge/dependencies-zero-10b981?style=for-the-badge&labelColor=0B132B)
+![Engine](https://img.shields.io/badge/Canvas-HTML5_2D_60FPS-f59e0b?style=for-the-badge&labelColor=0B132B)
+![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white&labelColor=0B132B)
+![License](https://img.shields.io/badge/license-MIT-38BDF8?style=for-the-badge&labelColor=0B132B)
 
 </div>
 
-![Yora Paint Preview](preview.png)
+<p align="center">
+  <img src="preview.png" alt="Yora Paint Preview" width="100%" />
+  <br />
+  <sub><em>UI preview snapshot (v1.8.1). Current release on this branch is <strong>v1.9</strong>.</em></sub>
+</p>
+
+---
 
 ## ✨ Features
 
-- **One-Click Canvas Presets**: Ready-to-use **9:16 Shorts (1080×1920)**, **16:9 YouTube Thumbnail (1280×720)**, and **1:1 Square (1080×1080)** presets + direct OS clipboard paste (`Ctrl+V`).
+- **Zero-Dependency Local Server**: Runs purely on Node.js built-in modules (`http`, `fs`, `path`, `child_process`) — no `npm install`, no build step, and works fully offline on `http://localhost:3458`.
+- **One-Click Canvas Presets**: Start instantly with **9:16 Thumbnail Shorts (1080×1920)**, **16:9 Video Panjang (1280×720)**, or **1:1 Kotak (1080×1080)**, with White (`#FFFFFF`), Transparent, or Dark (`#111216`) initial backgrounds.
+- **Drag & Drop + Clipboard Import**: Drop images straight onto the canvas or paste directly from OS clipboard (`Ctrl+V`) as new layers.
+- **Pure-DOM Free Transform (`Ctrl+T`)**: Handles remain visible and draggable even outside canvas boundaries, with Lock Ratio (hold `Shift` to toggle temporarily), Smart Snap Guides (hold `Alt` to disable), rotation, and arrow-key nudging (`1px` / `Shift+10px`).
 - **Draggable Floating Layer Styles (`fx Style`)**:
-  - **Text Background / Label Box**: High-contrast pill/box behind text with customizable HEX color, padding X/Y, corner radius, and opacity.
-  - **Outline Stroke & Drop Shadow**: Edit live while keeping the canvas completely visible.
-- **Pure-DOM Free Transform (`Ctrl+T`)**: Handles remain visible and draggable even outside canvas bounds, with Smart Snap Guides and arrow-key nudging (`1px` / `Shift+10px`).
-- **Multi-Layer Tools**: Multi-select layers (`Ctrl`/`Shift+Click`), drag-and-drop layer reordering, Opacity & Blur sliders, Paint Bucket, Gradient, Rectangle Select, Soft Eraser, and custom HEX Color Picker with Eyedropper (`💉`).
-- **Local Fonts**: Drop `.ttf`/`.otf` files into `fonts/` and use them immediately.
+  - **Background Kotak (Label Teks)**: High-contrast pill/box behind text with customizable HEX color, opacity, X/Y padding, and corner radius.
+  - **Stroke (Outline)**: Size, HEX color, and opacity.
+  - **Drop Shadow**: HEX color, opacity, angle, distance, and blur.
+- **Full Layer Workflow**: Multi-select layers (`Ctrl` / `Shift` + Click), drag-and-drop reordering, 10 blend modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`, `Soft Light`, `Hard Light`, `Difference`, `Color`), Opacity (`0–100%`), Blur (`0–40px`), duplicate, and delete.
+- **Built-in Editing Tools**: Move, Free Transform, Rectangle Select (Copy/Cut/Paste/Fill/Clear), Paint Bucket (with tolerance), Gradient (Linear/Radial + transparent end), Soft Eraser, Inline Text Editor, and custom HEX Color Picker with Eyedropper (`💉`).
+- **Local Custom Fonts**: Drop `.ttf`, `.otf`, `.woff`, or `.woff2` files into `fonts/`, hit refresh (`↻`), and use them right away (served with browser caching).
+- **Quick Export**: Export directly to **PNG** or **JPG** from the topbar.
 
-## 🚀 Quick Start (Windows)
+---
 
-1. Install **[Node.js 18+](https://nodejs.org/)**.
-2. Download or clone this repository.
-3. Double-click **`Yora Paint.vbs`** (silent desktop window) or run `node server.js` and open `http://localhost:3458`.
+## 🚀 Quick Start
+
+### Prerequisites
+- **[Node.js 18+](https://nodejs.org/)** (no packages to install)
+
+### Run on Windows (Recommended)
+1. Clone or download this repository:
+   ```bash
+   git clone https://github.com/yoratsuki/yora-paint.git
+   cd yora-paint
+   ```
+2. Launch using any of these options:
+   - **Desktop App Window (Silent):** Double-click **`Yora Paint.vbs`** — starts the server silently and opens Chrome/Edge in standalone app mode with an isolated `chrome-profile/`.
+   - **Batch Launcher:** Double-click **`start.bat`**.
+   - **Desktop Shortcut:** Double-click **`Buat Shortcut Desktop.vbs`** once to create a Desktop shortcut using the official `yora-paint.ico`.
+3. When done, click the **Power (`⏻`)** button in the topbar to shut down the local server cleanly.
+
+### Run via Terminal (Any OS)
+```bash
+node server.js
+```
+Then open **`http://localhost:3458`** in your browser.
+
+---
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `V` | Move / Geser Layer |
+| `Ctrl+T` / `Alt+T` | Free Transform (`Enter` to apply) |
+| `M` | Rectangle Select |
+| `G` | Paint Bucket |
+| `D` | Gradient Tool |
+| `E` | Eraser |
+| `T` | Text Tool (`Ctrl+Enter` or `Esc` to finish inline edit) |
+| `X` | Swap foreground & background colors |
+| `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste selection or layer |
+| `Ctrl+D` | Deselect |
+| `Ctrl+0` | Fit canvas to viewport |
+| `Arrow Keys` / `Shift + Arrow` | Nudge selected layer (`1px` / `10px`) |
+| `Alt` (hold while dragging) | Temporarily disable auto-snap |
+| `Shift` (hold while resizing) | Temporarily toggle Lock Ratio |
+| `Space` (hold) | Pan canvas |
+| `Delete` / `Backspace` | Clear selected area or delete selected layer |
+| `Esc` | Cancel / close active mode |
+
+---
+
+## 🔤 Custom Fonts
+
+1. Click **`Font`** in the topbar (opens the local `fonts/` folder).
+2. Copy any `.ttf`, `.otf`, `.woff`, or `.woff2` files into `fonts/`.
+3. Click **`↻`** next to the `Font` button to reload the font list.
+
+> Local font files inside `fonts/` are ignored by git so personal/licensed fonts won't be committed.
+
+---
+
+## 📁 Project Structure
+
+```text
+yora-paint/
+├── server.js                  # Zero-dependency HTTP server (127.0.0.1:3458)
+├── public/
+│   ├── index.html             # App shell, toolbars, modals & HEX picker UI
+│   ├── style.css              # Styling & layout
+│   ├── app.js                 # Canvas engine, layers, tools & shortcuts
+│   └── favicon.ico            # Browser favicon
+├── fonts/                     # Drop local custom fonts here (.gitkeep tracked)
+├── Yora Paint.vbs             # Silent Windows launcher (Chrome/Edge app mode)
+├── Buat Shortcut Desktop.vbs  # Creates Desktop shortcut with icon
+├── start.bat                  # Simple Windows batch launcher
+├── yora-paint.ico             # Official Windows app icon
+└── preview.png                # README screenshot
+```
+
+### Local API Endpoints
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/ping` | Health check & app version (`1.9`) |
+| `GET` | `/api/fonts` | List available fonts in `fonts/` |
+| `POST` | `/api/open-fonts` | Open local `fonts/` folder in OS file manager |
+| `POST` | `/api/shutdown` | Gracefully stop the local server |
+
+---
 
 ## 📄 License
 
-MIT License © 2026 Yora
+Distributed under the [MIT License](LICENSE) © 2026 Yora.
