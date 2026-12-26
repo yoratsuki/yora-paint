@@ -1,5 +1,34 @@
+# Data pribadi, auth, dan autosave
 config.json
+autosave_project.json
+youtube_auth.json
+
+# Profile browser, media, cache, output & folder lokal
 chrome-profile/
-saves/
+media/
 exports/
+hd_cache/
+tools/
+whisper/
+import_panels/
+saves/
+backups/
 projects/
+downloads/
+cache_import/
+
+# File media besar
+*.mp4
+*.mkv
+*.wav
+*.m4a
+
+# Custom font lokal (pertahankan .gitkeep)
+fonts/*
+!fonts/.gitkeep
+
+# Log, OS & Node artifacts
+*.log
+node_modules/
+.DS_Store
+Thumbs.db
