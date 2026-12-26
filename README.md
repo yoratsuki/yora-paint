@@ -15,7 +15,7 @@
 <p align="center">
   <img src="preview.png" alt="Yora Paint Preview" width="100%" />
   <br />
-  <sub><em>UI preview snapshot (v1.8.1). Current release on this branch is <strong>v1.9</strong>.</em></sub>
+  <sub><em>Live preview of <strong>Yora Paint v1.9</strong> showcasing artwork import, text label box, outline stroke &amp; drop shadow.</em></sub>
 </p>
 
 ---
