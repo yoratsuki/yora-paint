@@ -1,4 +1,4 @@
-/* Yora Paint v1.9 — Fast Zero-Dependency Local Image & Thumbnail Editor */
+/* Yora Paint v1.10 — Fast Zero-Dependency Local Image & Thumbnail Editor */
 (() => {
   const mainCanvas = document.getElementById("mainCanvas");
   const mainCtx = mainCanvas.getContext("2d");
@@ -6,6 +6,11 @@
   const ovCtx = overlayCanvas.getContext("2d");
   const canvasStack = document.getElementById("canvasStack");
   const stageWrap = document.getElementById("stageWrap");
+  const stageScrollH = document.getElementById("stageScrollH");
+  const stageScrollHThumb = document.getElementById("stageScrollHThumb");
+  const stageScrollV = document.getElementById("stageScrollV");
+  const stageScrollVThumb = document.getElementById("stageScrollVThumb");
+  const PAN_MARGIN = 120;
   const canvasSizeTag = document.getElementById("canvasSizeTag");
   const zoomVal = document.getElementById("zoomVal");
   const tfTooltip = document.getElementById("transformTooltip");
@@ -33,6 +38,10 @@
   let panX = 0;
   let panY = 0;
   let activeTool = "move"; // move | transform | select | bucket | gradient | eraser | text
+  let eraserMode = "eraser"; // eraser | magic
+  const eraserFlyout = document.getElementById("eraserFlyout");
+  let eraserLongPressTimer = null;
+  let eraserLongPressOpened = false;
   let layers = [];
   let selectedId = null;
   let selectedIds = new Set();
@@ -1146,11 +1155,62 @@
     syncToolUI();
   }
 
-  function applyViewportTransform() {
+  function getPanBounds() {
+    const viewW = stageWrap.clientWidth || 0;
+    const viewH = stageWrap.clientHeight || 0;
+    const scaledW = docW * zoom;
+    const scaledH = docH * zoom;
+    const overflowX = scaledW > viewW - 12 ? Math.max(0, (scaledW + PAN_MARGIN * 2 - viewW) / 2) : 0;
+    const overflowY = scaledH > viewH - 12 ? Math.max(0, (scaledH + PAN_MARGIN * 2 - viewH) / 2) : 0;
+    return { viewW, viewH, overflowX, overflowY };
+  }
+
+  function clampPan(allowFreeWhenFit = false) {
+    const { overflowX, overflowY } = getPanBounds();
+    const maxX = allowFreeWhenFit ? Math.max(overflowX, Math.abs(panX)) : overflowX;
+    const maxY = allowFreeWhenFit ? Math.max(overflowY, Math.abs(panY)) : overflowY;
+    panX = overflowX > 0 ? Math.max(-overflowX, Math.min(overflowX, panX)) : (allowFreeWhenFit ? Math.max(-maxX, Math.min(maxX, panX)) : 0);
+    panY = overflowY > 0 ? Math.max(-overflowY, Math.min(overflowY, panY)) : (allowFreeWhenFit ? Math.max(-maxY, Math.min(maxY, panY)) : 0);
+  }
+
+  function syncStageScrollbars() {
+    if (!stageScrollH || !stageScrollV) return;
+    const { viewW, viewH, overflowX, overflowY } = getPanBounds();
+    const showH = overflowX > 1;
+    const showV = overflowY > 1;
+
+    stageScrollH.hidden = !showH;
+    stageScrollV.hidden = !showV;
+    stageScrollH.classList.toggle("solo", showH && !showV);
+    stageScrollV.classList.toggle("solo", showV && !showH);
+
+    if (showH) {
+      const contentW = viewW + overflowX * 2;
+      const trackW = stageScrollH.clientWidth || 1;
+      const thumbW = Math.min(trackW, Math.max(36, (viewW / contentW) * trackW));
+      const maxThumbX = Math.max(0, trackW - thumbW);
+      const t = Math.max(0, Math.min(1, (overflowX - panX) / (overflowX * 2)));
+      stageScrollHThumb.style.width = `${thumbW}px`;
+      stageScrollHThumb.style.transform = `translateX(${t * maxThumbX}px)`;
+    }
+    if (showV) {
+      const contentH = viewH + overflowY * 2;
+      const trackH = stageScrollV.clientHeight || 1;
+      const thumbH = Math.min(trackH, Math.max(36, (viewH / contentH) * trackH));
+      const maxThumbY = Math.max(0, trackH - thumbH);
+      const t = Math.max(0, Math.min(1, (overflowY - panY) / (overflowY * 2)));
+      stageScrollVThumb.style.height = `${thumbH}px`;
+      stageScrollVThumb.style.transform = `translateY(${t * maxThumbY}px)`;
+    }
+  }
+
+  function applyViewportTransform(clamp = false) {
+    if (clamp) clampPan(false);
     canvasStack.style.width = `${docW}px`;
     canvasStack.style.height = `${docH}px`;
     canvasStack.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
     zoomVal.textContent = `${Math.round(zoom * 100)}%`;
+    syncStageScrollbars();
     syncTransformBoxDOM();
   }
 
@@ -1396,15 +1456,27 @@
       ovCtx.restore();
     }
 
-    // 5. Eraser brush preview ring
-    if (activeTool === "eraser" && hoverPt) {
-      const sz = parseFloat(document.getElementById("eraserSize").value) || 44;
+    // 5. Brush & Eraser preview ring (hanya kuas biasa, bukan Magic Eraser)
+    if ((activeTool === "brush" || (activeTool === "eraser" && eraserMode === "eraser")) && hoverPt) {
+      const isBrush = activeTool === "brush";
+      const sz = parseFloat(document.getElementById(isBrush ? "brushSize" : "eraserSize").value) || (isBrush ? 24 : 44);
       ovCtx.save();
-      ovCtx.strokeStyle = "rgba(255,255,255,0.85)";
-      ovCtx.lineWidth = 1.4 * invZ;
+      ovCtx.strokeStyle = "rgba(11,19,43,0.75)";
+      ovCtx.lineWidth = 2.6 * invZ;
       ovCtx.beginPath();
       ovCtx.arc(hoverPt.x, hoverPt.y, sz / 2, 0, Math.PI * 2);
       ovCtx.stroke();
+      ovCtx.strokeStyle = isBrush ? "#38BDF8" : "rgba(255,255,255,0.9)";
+      ovCtx.lineWidth = 1.3 * invZ;
+      ovCtx.beginPath();
+      ovCtx.arc(hoverPt.x, hoverPt.y, sz / 2, 0, Math.PI * 2);
+      ovCtx.stroke();
+      if (isBrush) {
+        ovCtx.fillStyle = getFgColor();
+        ovCtx.beginPath();
+        ovCtx.arc(hoverPt.x, hoverPt.y, Math.max(1.2 * invZ, 1.5), 0, Math.PI * 2);
+        ovCtx.fill();
+      }
       ovCtx.restore();
     }
   }
@@ -1620,8 +1692,62 @@
   }
 
   // --- Tool Switching & Options Sync ---
+  function closeEraserFlyout() {
+    if (eraserFlyout) eraserFlyout.hidden = true;
+  }
+
+  function openEraserFlyout() {
+    const btn = document.getElementById("eraserToolBtn");
+    if (!btn || !eraserFlyout) return;
+    const rect = btn.getBoundingClientRect();
+    eraserFlyout.hidden = false;
+    const flyW = eraserFlyout.offsetWidth || 182;
+    const flyH = eraserFlyout.offsetHeight || 100;
+    const left = Math.min(window.innerWidth - flyW - 8, rect.right + 6);
+    const top = Math.max(8, Math.min(window.innerHeight - flyH - 8, rect.top));
+    eraserFlyout.style.left = `${left}px`;
+    eraserFlyout.style.top = `${top}px`;
+  }
+
+  function syncEraserModeUI() {
+    const isMagic = eraserMode === "magic";
+    const iconEl = document.getElementById("eraserToolIcon");
+    const labelEl = document.getElementById("eraserToolLabel");
+    const optLabel = document.getElementById("eraserOptLabel");
+    const brushBtn = document.getElementById("eraserModeBrushBtn");
+    const magicBtn = document.getElementById("eraserModeMagicBtn");
+    const brushCtrl = document.getElementById("eraserBrushControls");
+    const magicCtrl = document.getElementById("eraserMagicControls");
+    if (iconEl) iconEl.textContent = isMagic ? "🪄" : "🧽";
+    if (labelEl) labelEl.textContent = isMagic ? "Magic" : "Erase";
+    if (optLabel) optLabel.textContent = isMagic ? "Magic Eraser (E)" : "Eraser (E)";
+    if (brushBtn) brushBtn.classList.toggle("active", !isMagic);
+    if (magicBtn) magicBtn.classList.toggle("active", isMagic);
+    if (brushCtrl) brushCtrl.hidden = isMagic;
+    if (magicCtrl) magicCtrl.hidden = !isMagic;
+    document.querySelectorAll(".tool-flyout-item").forEach(item => {
+      item.classList.toggle("active", item.dataset.eraserMode === eraserMode);
+    });
+    if (activeTool === "eraser" && !spaceDown) {
+      overlayCanvas.style.cursor = isMagic ? "crosshair" : "none";
+    }
+  }
+
+  function setEraserMode(mode, activate = true) {
+    eraserMode = mode === "magic" ? "magic" : "eraser";
+    closeEraserFlyout();
+    syncEraserModeUI();
+    if (activate) {
+      setTool("eraser");
+      showToast(eraserMode === "magic" ? "Magic Eraser aktif — klik area warna!" : "Eraser Tool aktif!", 1100);
+    } else {
+      renderOverlay();
+    }
+  }
+
   function setTool(tool) {
     if (tool !== "text" && editingTextId) closeInlineTextEditor(true);
+    if (tool !== "eraser") closeEraserFlyout();
     activeTool = tool;
     document.querySelectorAll(".tool-btn").forEach(b => b.classList.toggle("active", b.dataset.tool === tool));
     document.querySelectorAll(".opt-group").forEach(g => { g.hidden = g.dataset.for !== tool; });
@@ -1632,12 +1758,14 @@
       select: "crosshair",
       bucket: "crosshair",
       gradient: "crosshair",
-      eraser: "none",
+      brush: "none",
+      eraser: eraserMode === "magic" ? "crosshair" : "none",
       text: "text"
     };
     overlayCanvas.style.cursor = cursors[tool] || "default";
     tfTooltip.hidden = true;
     activeGuides = [];
+    syncEraserModeUI();
     syncToolUI();
     renderOverlay();
   }
@@ -1668,7 +1796,52 @@
   }
 
   document.querySelectorAll(".tool-btn").forEach(b => {
-    b.addEventListener("click", () => setTool(b.dataset.tool));
+    b.addEventListener("click", () => {
+      if (b.id === "eraserToolBtn" && eraserLongPressOpened) {
+        eraserLongPressOpened = false;
+        return;
+      }
+      setTool(b.dataset.tool);
+    });
+  });
+
+  // Sub-tool flyout untuk Eraser / Magic Eraser (klik panah kecil, klik kanan, atau tahan)
+  const eraserToolBtn = document.getElementById("eraserToolBtn");
+  const eraserFlyoutTrigger = document.getElementById("eraserFlyoutTrigger");
+  if (eraserFlyoutTrigger) {
+    eraserFlyoutTrigger.addEventListener("click", e => {
+      e.stopPropagation();
+      if (eraserFlyout.hidden) openEraserFlyout();
+      else closeEraserFlyout();
+    });
+  }
+  if (eraserToolBtn) {
+    eraserToolBtn.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      openEraserFlyout();
+    });
+    eraserToolBtn.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.target === eraserFlyoutTrigger) return;
+      clearTimeout(eraserLongPressTimer);
+      eraserLongPressOpened = false;
+      eraserLongPressTimer = setTimeout(() => {
+        eraserLongPressOpened = true;
+        openEraserFlyout();
+      }, 320);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(ev => {
+      eraserToolBtn.addEventListener(ev, () => clearTimeout(eraserLongPressTimer));
+    });
+  }
+  document.querySelectorAll(".tool-flyout-item").forEach(item => {
+    item.addEventListener("click", () => setEraserMode(item.dataset.eraserMode, true));
+  });
+  document.getElementById("eraserModeBrushBtn").addEventListener("click", () => setEraserMode("eraser", true));
+  document.getElementById("eraserModeMagicBtn").addEventListener("click", () => setEraserMode("magic", true));
+  document.addEventListener("mousedown", e => {
+    if (!eraserFlyout.hidden && !eraserFlyout.contains(e.target) && !eraserToolBtn.contains(e.target)) {
+      closeEraserFlyout();
+    }
   });
 
   // --- Raster Helpers (Bucket, Gradient, Eraser, Selection Delete) ---
@@ -1801,6 +1974,201 @@
     renderLayerList();
   }
 
+  function docToLayerPxRotated(l, dx, dy) {
+    let tx = dx;
+    let ty = dy;
+    const rot = l.rotation || 0;
+    if (rot) {
+      const cx = l.x + l.w / 2;
+      const cy = l.y + l.h / 2;
+      const rad = (-rot * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rx = dx - cx;
+      const ry = dy - cy;
+      tx = cx + rx * cos - ry * sin;
+      ty = cy + rx * sin + ry * cos;
+    }
+    return {
+      lx: ((tx - l.x) / l.w) * l.canvas.width,
+      ly: ((ty - l.y) / l.h) * l.canvas.height
+    };
+  }
+
+  function magicEraseLayer(l, docX, docY) {
+    const W = l.canvas.width;
+    const H = l.canvas.height;
+    if (!W || !H) return;
+
+    const p = docToLayerPxRotated(l, docX, docY);
+    const sx = Math.floor(p.lx);
+    const sy = Math.floor(p.ly);
+    if (sx < 0 || sx >= W || sy < 0 || sy >= H) return;
+
+    const rot = l.rotation || 0;
+    const cx = l.x + l.w / 2;
+    const cy = l.y + l.h / 2;
+    const cosR = rot ? Math.cos((rot * Math.PI) / 180) : 1;
+    const sinR = rot ? Math.sin((rot * Math.PI) / 180) : 0;
+    const scaleX = l.w / W;
+    const scaleY = l.h / H;
+    const bounds = (!selection || rot) ? { x1: 0, y1: 0, x2: W, y2: H } : getSelectionInLayer(l);
+
+    function inSelectionPx(px, py) {
+      if (!selection) return true;
+      if (!rot) return px >= bounds.x1 && px < bounds.x2 && py >= bounds.y1 && py < bounds.y2;
+      const ux = l.x + (px + 0.5) * scaleX - cx;
+      const uy = l.y + (py + 0.5) * scaleY - cy;
+      const dx = cx + ux * cosR - uy * sinR;
+      const dy = cy + ux * sinR + uy * cosR;
+      return dx >= selection.x && dx <= selection.x + selection.w && dy >= selection.y && dy <= selection.y + selection.h;
+    }
+
+    if (!inSelectionPx(sx, sy)) {
+      showToast("Klik di dalam area seleksi dulu ya!", 1300);
+      return;
+    }
+
+    const checkCtx = l.canvas.getContext("2d");
+    const startPx = checkCtx.getImageData(sx, sy, 1, 1).data;
+    if (startPx[3] === 0) {
+      showToast("Area ini sudah transparan!", 1100);
+      return;
+    }
+
+    const tol = parseInt(document.getElementById("magicTol").value, 10) || 0;
+    const contiguous = document.getElementById("magicContiguous").checked;
+    const antiAlias = document.getElementById("magicAntiAlias").checked;
+
+    const maxDist = tol * 2.2;
+    const maxDistSq = maxDist * maxDist;
+    const featherOuter = antiAlias && tol > 0 ? maxDist * 1.38 : maxDist;
+    const featherOuterSq = featherOuter * featherOuter;
+    const sr = startPx[0], sg = startPx[1], sb = startPx[2], sa = startPx[3];
+
+    pushUndo();
+    detachRasterCanvas(l);
+    const ctx = l.canvas.getContext("2d");
+    const imgData = ctx.getImageData(0, 0, W, H);
+    const d = imgData.data;
+    const mask = new Uint8Array(W * H);
+
+    function colorDistSq(off) {
+      const dr = d[off] - sr;
+      const dg = d[off + 1] - sg;
+      const db = d[off + 2] - sb;
+      const da = d[off + 3] - sa;
+      return dr * dr + dg * dg + db * db + da * da;
+    }
+
+    function canErase(px, py, off) {
+      if (d[off + 3] === 0) return false;
+      if (selection && rot && !inSelectionPx(px, py)) return false;
+      return colorDistSq(off) <= maxDistSq;
+    }
+
+    if (contiguous) {
+      const visited = new Uint8Array(W * H);
+      const stack = [sx, sy];
+      while (stack.length) {
+        const y = stack.pop();
+        const x = stack.pop();
+        const pIdx = y * W + x;
+        if (visited[pIdx]) continue;
+
+        let lx = x;
+        while (lx > bounds.x1) {
+          const ni = y * W + (lx - 1);
+          if (visited[ni] || !canErase(lx - 1, y, ni * 4)) break;
+          lx--;
+        }
+        let rx = x;
+        while (rx < bounds.x2 - 1) {
+          const ni = y * W + (rx + 1);
+          if (visited[ni] || !canErase(rx + 1, y, ni * 4)) break;
+          rx++;
+        }
+
+        for (let cxPx = lx; cxPx <= rx; cxPx++) {
+          const ci = y * W + cxPx;
+          visited[ci] = 1;
+          mask[ci] = 1;
+          d[ci * 4 + 3] = 0;
+
+          if (y > bounds.y1) {
+            const up = (y - 1) * W + cxPx;
+            if (!visited[up] && canErase(cxPx, y - 1, up * 4)) stack.push(cxPx, y - 1);
+          }
+          if (y < bounds.y2 - 1) {
+            const dn = (y + 1) * W + cxPx;
+            if (!visited[dn] && canErase(cxPx, y + 1, dn * 4)) stack.push(cxPx, y + 1);
+          }
+        }
+      }
+    } else {
+      for (let y = bounds.y1; y < bounds.y2; y++) {
+        for (let x = bounds.x1; x < bounds.x2; x++) {
+          const ci = y * W + x;
+          const off = ci * 4;
+          if (canErase(x, y, off)) {
+            mask[ci] = 1;
+            d[off + 3] = 0;
+          }
+        }
+      }
+    }
+
+    // Anti-alias edge feathering: haluskan 1px tepi luar area yang berbatasan langsung
+    if (antiAlias && tol > 0) {
+      const featherBand = featherOuter - maxDist;
+      for (let y = bounds.y1; y < bounds.y2; y++) {
+        for (let x = bounds.x1; x < bounds.x2; x++) {
+          const ci = y * W + x;
+          if (mask[ci]) continue;
+          const off = ci * 4;
+          if (d[off + 3] === 0) continue;
+          const adj =
+            (x > bounds.x1 && mask[ci - 1]) ||
+            (x < bounds.x2 - 1 && mask[ci + 1]) ||
+            (y > bounds.y1 && mask[ci - W]) ||
+            (y < bounds.y2 - 1 && mask[ci + W]);
+          if (!adj) continue;
+          if (selection && rot && !inSelectionPx(x, y)) continue;
+          const distSq = colorDistSq(off);
+          if (distSq <= featherOuterSq) {
+            const ratio = Math.max(0, Math.min(1, (Math.sqrt(distSq) - maxDist) / featherBand));
+            d[off + 3] = Math.round(d[off + 3] * ratio);
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    renderAll();
+    renderLayerList();
+    showToast(contiguous ? "Area warna dihapus!" : "Semua warna mirip dihapus!", 1100);
+  }
+
+  function stampBrushDot(ctx, l, docX, docY, sizeDoc, soft, r, g, b) {
+    const p = docToLayerPxRotated(l, docX, docY);
+    const rx = Math.max(0.5, (sizeDoc / 2) * (l.canvas.width / l.w));
+    if (soft <= 0.02) {
+      ctx.fillStyle = `rgba(${r},${g},${b},1)`;
+      ctx.beginPath();
+      ctx.arc(p.lx, p.ly, rx, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const inner = rx * (1 - soft);
+      const grd = ctx.createRadialGradient(p.lx, p.ly, inner, p.lx, p.ly, rx);
+      grd.addColorStop(0, `rgba(${r},${g},${b},1)`);
+      grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(p.lx, p.ly, rx, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   function eraseDot(l, docX, docY) {
     const ctx = l.canvas.getContext("2d");
     const p = docToLayerPx(l, docX, docY);
@@ -1837,11 +2205,11 @@
   // --- Canvas Pointer Interaction ---
   overlayCanvas.addEventListener("mousemove", e => {
     hoverPt = clientToDoc(e);
-    if (activeTool === "eraser") renderOverlay();
+    if (activeTool === "brush" || (activeTool === "eraser" && eraserMode === "eraser")) renderOverlay();
   });
   overlayCanvas.addEventListener("mouseleave", () => {
     hoverPt = null;
-    if (activeTool === "eraser") renderOverlay();
+    if (activeTool === "brush" || (activeTool === "eraser" && eraserMode === "eraser")) renderOverlay();
   });
 
   overlayCanvas.addEventListener("mousedown", e => {
@@ -1959,10 +2327,110 @@
       return;
     }
 
-    // 5) ERASER TOOL
+    // 4.5) BRUSH TOOL (anti-stacking stroke buffer untuk opacity < 100%)
+    if (activeTool === "brush") {
+      const l = ensureEditableRasterLayer();
+      if (!l) return;
+      pushUndo();
+      detachRasterCanvas(l);
+
+      const sizeDoc = parseFloat(document.getElementById("brushSize").value) || 24;
+      const soft = (parseFloat(document.getElementById("brushSoft").value) || 0) / 100;
+      const opacity = Math.max(0.01, Math.min(1, (parseFloat(document.getElementById("brushOpacity").value) || 100) / 100));
+      const [br, bg, bb] = hexToRgbArr(getFgColor());
+      const W = l.canvas.width;
+      const H = l.canvas.height;
+      const lCtx = l.canvas.getContext("2d");
+      const bounds = !l.rotation ? getSelectionInLayer(l) : null;
+
+      let baseCv = null;
+      let strokeCv = null;
+      let targetCtx = lCtx;
+      if (opacity < 0.995) {
+        baseCv = document.createElement("canvas");
+        baseCv.width = W;
+        baseCv.height = H;
+        baseCv.getContext("2d").drawImage(l.canvas, 0, 0);
+        strokeCv = document.createElement("canvas");
+        strokeCv.width = W;
+        strokeCv.height = H;
+        targetCtx = strokeCv.getContext("2d");
+      }
+
+      function applyClip(c) {
+        if (!bounds) return;
+        c.beginPath();
+        c.rect(bounds.x1, bounds.y1, bounds.w, bounds.h);
+        c.clip();
+      }
+
+      function flushStroke() {
+        if (!strokeCv) return;
+        lCtx.clearRect(0, 0, W, H);
+        lCtx.drawImage(baseCv, 0, 0);
+        lCtx.save();
+        lCtx.globalAlpha = opacity;
+        lCtx.drawImage(strokeCv, 0, 0);
+        lCtx.restore();
+      }
+
+      targetCtx.save();
+      applyClip(targetCtx);
+      stampBrushDot(targetCtx, l, pt.x, pt.y, sizeDoc, soft, br, bg, bb);
+      targetCtx.restore();
+      flushStroke();
+      l.pixelRev = (l.pixelRev || 0) + 1;
+      scheduleRender();
+
+      const startPt = pt;
+      let prev = pt;
+      let axisLock = null;
+      const step = Math.max(1, sizeDoc * (soft > 0.1 ? 0.14 : 0.18));
+
+      const onMv = mv => {
+        let cur = clientToDoc(mv);
+        if (mv.shiftKey) {
+          if (!axisLock && Math.hypot(cur.x - startPt.x, cur.y - startPt.y) >= 4) {
+            axisLock = Math.abs(cur.x - startPt.x) >= Math.abs(cur.y - startPt.y) ? "x" : "y";
+          }
+          if (axisLock === "x") cur = { x: cur.x, y: startPt.y };
+          else if (axisLock === "y") cur = { x: startPt.x, y: cur.y };
+        } else {
+          axisLock = null;
+        }
+        hoverPt = cur;
+        const dist = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+        const n = Math.max(1, Math.ceil(dist / step));
+        targetCtx.save();
+        applyClip(targetCtx);
+        for (let i = 1; i <= n; i++) {
+          const t = i / n;
+          stampBrushDot(targetCtx, l, prev.x + (cur.x - prev.x) * t, prev.y + (cur.y - prev.y) * t, sizeDoc, soft, br, bg, bb);
+        }
+        targetCtx.restore();
+        flushStroke();
+        l.pixelRev = (l.pixelRev || 0) + 1;
+        prev = cur;
+        scheduleRender();
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMv);
+        window.removeEventListener("mouseup", onUp);
+        renderLayerList();
+      };
+      window.addEventListener("mousemove", onMv);
+      window.addEventListener("mouseup", onUp);
+      return;
+    }
+
+    // 5) ERASER TOOL & MAGIC ERASER
     if (activeTool === "eraser") {
       const l = ensureEditableRasterLayer();
       if (!l) return;
+      if (eraserMode === "magic") {
+        magicEraseLayer(l, pt.x, pt.y);
+        return;
+      }
       pushUndo();
       detachRasterCanvas(l);
       let prev = pt;
@@ -2272,6 +2740,18 @@
   });
   document.getElementById("eraserSoft").addEventListener("input", e => {
     document.getElementById("eraserSoftVal").textContent = `${e.target.value}%`;
+  });
+  document.getElementById("brushSize").addEventListener("input", e => {
+    document.getElementById("brushSizeVal").textContent = `${e.target.value}px`;
+  });
+  document.getElementById("brushSoft").addEventListener("input", e => {
+    document.getElementById("brushSoftVal").textContent = `${e.target.value}%`;
+  });
+  document.getElementById("brushOpacity").addEventListener("input", e => {
+    document.getElementById("brushOpacityVal").textContent = `${e.target.value}%`;
+  });
+  document.getElementById("magicTol").addEventListener("input", e => {
+    document.getElementById("magicTolVal").textContent = e.target.value;
   });
 
   // Text Options (sinkron dengan inline editor juga!)
@@ -2684,17 +3164,103 @@
   document.getElementById("undoBtn").addEventListener("click", doUndo);
   document.getElementById("redoBtn").addEventListener("click", doRedo);
 
-  document.getElementById("zoomInBtn").addEventListener("click", () => { zoom = Math.min(4, zoom * 1.2); applyViewportTransform(); renderOverlay(); });
-  document.getElementById("zoomOutBtn").addEventListener("click", () => { zoom = Math.max(0.1, zoom / 1.2); applyViewportTransform(); renderOverlay(); });
+  document.getElementById("zoomInBtn").addEventListener("click", () => { zoom = Math.min(4, zoom * 1.2); applyViewportTransform(true); renderOverlay(); });
+  document.getElementById("zoomOutBtn").addEventListener("click", () => { zoom = Math.max(0.1, zoom / 1.2); applyViewportTransform(true); renderOverlay(); });
   document.getElementById("zoomFitBtn").addEventListener("click", fitZoom);
 
-  stageWrap.addEventListener("wheel", e => {
-    if (e.ctrlKey || e.metaKey) {
+  // Scrollbar drag & track click (horizontal & vertical)
+  function bindStageScrollbar(barEl, thumbEl, axis) {
+    if (!barEl || !thumbEl) return;
+    thumbEl.addEventListener("mousedown", e => {
+      if (e.button !== 0) return;
       e.preventDefault();
-      zoom = Math.max(0.1, Math.min(4, zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
-      applyViewportTransform();
+      e.stopPropagation();
+      const { overflowX, overflowY } = getPanBounds();
+      const overflow = axis === "x" ? overflowX : overflowY;
+      if (overflow <= 1) return;
+      const trackSize = (axis === "x" ? barEl.clientWidth : barEl.clientHeight) || 1;
+      const thumbSize = (axis === "x" ? thumbEl.offsetWidth : thumbEl.offsetHeight) || 36;
+      const maxThumb = Math.max(1, trackSize - thumbSize);
+      const startPos = axis === "x" ? e.clientX : e.clientY;
+      const startPan = axis === "x" ? panX : panY;
+      thumbEl.classList.add("dragging");
+
+      const onMv = mv => {
+        const delta = (axis === "x" ? mv.clientX : mv.clientY) - startPos;
+        const nextPan = startPan - (delta / maxThumb) * (overflow * 2);
+        if (axis === "x") panX = Math.max(-overflow, Math.min(overflow, nextPan));
+        else panY = Math.max(-overflow, Math.min(overflow, nextPan));
+        applyViewportTransform(false);
+        renderOverlay();
+      };
+      const onUp = () => {
+        thumbEl.classList.remove("dragging");
+        window.removeEventListener("mousemove", onMv);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMv);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    barEl.addEventListener("mousedown", e => {
+      if (e.button !== 0 || e.target === thumbEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { overflowX, overflowY } = getPanBounds();
+      const overflow = axis === "x" ? overflowX : overflowY;
+      if (overflow <= 1) return;
+      const rect = barEl.getBoundingClientRect();
+      const clickPos = axis === "x" ? (e.clientX - rect.left) : (e.clientY - rect.top);
+      const trackSize = (axis === "x" ? rect.width : rect.height) || 1;
+      const thumbSize = (axis === "x" ? thumbEl.offsetWidth : thumbEl.offsetHeight) || 36;
+      const maxThumb = Math.max(1, trackSize - thumbSize);
+      const t = Math.max(0, Math.min(1, (clickPos - thumbSize / 2) / maxThumb));
+      const nextPan = overflow - t * (overflow * 2);
+      if (axis === "x") panX = nextPan;
+      else panY = nextPan;
+      applyViewportTransform(false);
       renderOverlay();
+    });
+  }
+  bindStageScrollbar(stageScrollH, stageScrollHThumb, "x");
+  bindStageScrollbar(stageScrollV, stageScrollVThumb, "y");
+
+  stageWrap.addEventListener("wheel", e => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      // Zoom-to-cursor biar fokus pas nge-zoom detail!
+      const rect = stageWrap.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const oldZoom = zoom;
+      const nextZoom = Math.max(0.1, Math.min(4, oldZoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+      const ratio = nextZoom / oldZoom;
+      panX = mx - cx - (mx - cx - panX) * ratio;
+      panY = my - cy - (my - cy - panY) * ratio;
+      zoom = nextZoom;
+      applyViewportTransform(true);
+      hoverPt = clientToDoc(e);
+      renderOverlay();
+      return;
     }
+
+    // Scroll biasa: atas/bawah, Shift+Scroll: kiri/kanan, trackpad 2D: deltaX + deltaY
+    const { viewH, overflowX, overflowY } = getPanBounds();
+    if (overflowX <= 1 && overflowY <= 1) return;
+    const mult = e.deltaMode === 1 ? 24 : (e.deltaMode === 2 ? Math.max(200, viewH * 0.8) : 1);
+    let dx = e.deltaX * mult;
+    let dy = e.deltaY * mult;
+    if (e.shiftKey && Math.abs(dx) < Math.abs(dy)) {
+      dx = dy;
+      dy = 0;
+    }
+    if (overflowX > 1) panX = Math.max(-overflowX, Math.min(overflowX, panX - dx));
+    if (overflowY > 1) panY = Math.max(-overflowY, Math.min(overflowY, panY - dy));
+    applyViewportTransform(false);
+    hoverPt = clientToDoc(e);
+    renderOverlay();
   }, { passive: false });
 
   function exportImage(format) {
@@ -2748,6 +3314,7 @@
     }
     if (e.key === "Enter" && activeTool === "transform") { setTool("move"); return; }
     if (e.key === "Escape") {
+      if (!eraserFlyout.hidden) { closeEraserFlyout(); return; }
       if (!hexPickerPopover.hidden) { closeHexPicker(); return; }
       if (!styleModal.hidden) { styleModal.hidden = true; return; }
       if (!newProjModal.hidden) { newProjModal.hidden = true; return; }
@@ -2786,7 +3353,27 @@
       else if (k === "m") setTool("select");
       else if (k === "g") setTool("bucket");
       else if (k === "d") setTool("gradient");
-      else if (k === "e") setTool("eraser");
+      else if (k === "b") setTool("brush");
+      else if (k === "e") {
+        if (e.shiftKey) setEraserMode(eraserMode === "magic" ? "eraser" : "magic", true);
+        else setTool("eraser");
+      }
+      else if (k === "[" || k === "]") {
+        const isBrush = activeTool === "brush";
+        const isEraserBrush = activeTool === "eraser" && eraserMode === "eraser";
+        if (isBrush || isEraserBrush) {
+          const inp = document.getElementById(isBrush ? "brushSize" : "eraserSize");
+          const out = document.getElementById(isBrush ? "brushSizeVal" : "eraserSizeVal");
+          const cur = parseInt(inp.value, 10) || (isBrush ? 24 : 44);
+          const delta = (cur >= 80 ? 12 : cur >= 20 ? 6 : 2) * (k === "]" ? 1 : -1);
+          const minV = parseInt(inp.min, 10) || 1;
+          const maxV = parseInt(inp.max, 10) || 240;
+          const next = Math.max(minV, Math.min(maxV, cur + delta));
+          inp.value = String(next);
+          out.textContent = `${next}px`;
+          renderOverlay();
+        }
+      }
       else if (k === "t") setTool("text");
       else if (k === "x") swapColors();
     }

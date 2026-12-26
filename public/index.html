@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Paint</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=190" />
+  <link rel="stylesheet" href="style.css?v=1.10.0" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🎨 Yora Paint <small style="color:#22d3ee;font-weight:600">v1.9</small></span>
+      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.10</small></span>
       <span id="canvasSizeTag" class="size-tag">1280 × 720</span>
     </div>
 
@@ -92,11 +92,32 @@
       <span class="opt-hint">Tarik garis di kanvas (warna awal &amp; akhir di panel kiri)</span>
     </div>
 
-    <!-- Eraser -->
+    <!-- Brush Tool -->
+    <div class="opt-group" data-for="brush" hidden>
+      <span class="opt-label">Brush (B)</span>
+      <label class="opt-range">Ukuran <input id="brushSize" type="range" min="1" max="240" value="24" /><span id="brushSizeVal">24px</span></label>
+      <label class="opt-range">Halus <input id="brushSoft" type="range" min="0" max="100" value="25" /><span id="brushSoftVal">25%</span></label>
+      <label class="opt-range">Opacity <input id="brushOpacity" type="range" min="1" max="100" value="100" /><span id="brushOpacityVal">100%</span></label>
+      <span class="opt-hint">Pakai warna utama kiri • [ / ] ukuran • Tahan Shift garis lurus</span>
+    </div>
+
+    <!-- Eraser & Magic Eraser -->
     <div class="opt-group" data-for="eraser" hidden>
-      <span class="opt-label">Eraser (E)</span>
-      <label class="opt-range">Ukuran <input id="eraserSize" type="range" min="4" max="240" value="44" /><span id="eraserSizeVal">44px</span></label>
-      <label class="opt-range">Halus <input id="eraserSoft" type="range" min="0" max="100" value="35" /><span id="eraserSoftVal">35%</span></label>
+      <span id="eraserOptLabel" class="opt-label">Eraser (E)</span>
+      <div class="opt-seg" role="group" aria-label="Mode Eraser">
+        <button id="eraserModeBrushBtn" type="button" class="opt-seg-btn active" title="Hapus pakai kuas biasa (Shift+E buat ganti mode)">🧽 Biasa</button>
+        <button id="eraserModeMagicBtn" type="button" class="opt-seg-btn" title="Hapus area warna mirip sekali klik (Shift+E buat ganti mode)">🪄 Magic</button>
+      </div>
+      <span id="eraserBrushControls" class="opt-sub-group">
+        <label class="opt-range">Ukuran <input id="eraserSize" type="range" min="4" max="240" value="44" /><span id="eraserSizeVal">44px</span></label>
+        <label class="opt-range">Halus <input id="eraserSoft" type="range" min="0" max="100" value="35" /><span id="eraserSoftVal">35%</span></label>
+      </span>
+      <span id="eraserMagicControls" class="opt-sub-group" hidden>
+        <label class="opt-range" title="Seberapa jauh perbedaan warna yang ikut kehapus">Toleransi <input id="magicTol" type="range" min="0" max="120" value="32" /><span id="magicTolVal">32</span></label>
+        <label class="opt-chk" title="ON: cuma area nyambung yang diklik • OFF: semua pixel sewarna di layer"><input id="magicContiguous" type="checkbox" checked /><span>Nyambung</span></label>
+        <label class="opt-chk" title="Bikin tepi potongan lebih halus biar gak bergerigi"><input id="magicAntiAlias" type="checkbox" checked /><span>Tepi Halus</span></label>
+        <span class="opt-hint">Klik area warna buat hapus transparan • Shift+E ganti mode</span>
+      </span>
     </div>
 
     <!-- Text -->
@@ -119,7 +140,12 @@
       <button class="tool-btn" data-tool="select" title="Rectangle Select (M)">▭<span>Select</span></button>
       <button class="tool-btn" data-tool="bucket" title="Paint Bucket Tool (G)">🪣<span>Bucket</span></button>
       <button class="tool-btn" data-tool="gradient" title="Gradient Tool (D)">🌗<span>Grad</span></button>
-      <button class="tool-btn" data-tool="eraser" title="Eraser Tool (E)">🧽<span>Erase</span></button>
+      <button class="tool-btn" data-tool="brush" title="Brush / Kuas Gambar (B • [ / ] ukuran)">🖌️<span>Brush</span></button>
+      <button id="eraserToolBtn" class="tool-btn has-flyout" data-tool="eraser" title="Eraser / Magic Eraser (E • Shift+E ganti mode • Klik kanan buat menu)">
+        <span id="eraserToolIcon" class="tool-icon">🧽</span>
+        <span id="eraserToolLabel" class="tool-name">Erase</span>
+        <span id="eraserFlyoutTrigger" class="tool-flyout-hit" title="Pilih jenis Eraser (klik kanan / tahan)"></span>
+      </button>
       <button class="tool-btn" data-tool="text" title="Text Tool + Custom Font (T)">T<span>Text</span></button>
 
       <!-- Pemilihan Warna di Samping Kiri + Default Input HEX -->
@@ -160,6 +186,13 @@
         <div class="tf-handle" data-handle="w"></div>
       </div>
       <div id="transformTooltip" class="tf-tooltip" hidden>W: 0 px<br />H: 0 px</div>
+      <!-- Canvas Scrollbars (muncul otomatis saat kanvas di-zoom melebihi layar) -->
+      <div id="stageScrollH" class="stage-scrollbar stage-scroll-h" hidden aria-label="Scroll horizontal kanvas">
+        <div id="stageScrollHThumb" class="stage-scroll-thumb"></div>
+      </div>
+      <div id="stageScrollV" class="stage-scrollbar stage-scroll-v" hidden aria-label="Scroll vertikal kanvas">
+        <div id="stageScrollVThumb" class="stage-scroll-thumb"></div>
+      </div>
     </main>
 
     <!-- Right Layers Panel -->
@@ -408,7 +441,22 @@
     </div>
   </div>
 
+  <!-- Flyout Sub-Tool Menu: Eraser / Magic Eraser -->
+  <div id="eraserFlyout" class="tool-flyout" hidden role="menu" aria-label="Menu Eraser">
+    <button type="button" class="tool-flyout-item active" data-eraser-mode="eraser" role="menuitem">
+      <span class="tfly-icon">🧽</span>
+      <span class="tfly-name">Eraser Tool</span>
+      <span class="tfly-key">E</span>
+    </button>
+    <button type="button" class="tool-flyout-item" data-eraser-mode="magic" role="menuitem">
+      <span class="tfly-icon">🪄</span>
+      <span class="tfly-name">Magic Eraser</span>
+      <span class="tfly-key">E</span>
+    </button>
+    <div class="tool-flyout-foot">Shift+E buat ganti cepat</div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=190"></script>
+  <script src="app.js?v=1.10.0"></script>
 </body>
 </html>

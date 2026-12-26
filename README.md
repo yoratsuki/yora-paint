@@ -4,7 +4,7 @@
 
 **Zero-dependency local image & thumbnail editor built for YouTube Shorts and Long-Form covers.**
 
-![Version](https://img.shields.io/badge/version-v1.9-38BDF8?style=for-the-badge&labelColor=0B132B)
+![Version](https://img.shields.io/badge/version-v1.10-38BDF8?style=for-the-badge&labelColor=0B132B)
 ![Dependencies](https://img.shields.io/badge/dependencies-zero-10b981?style=for-the-badge&labelColor=0B132B)
 ![Engine](https://img.shields.io/badge/Canvas-HTML5_2D_60FPS-f59e0b?style=for-the-badge&labelColor=0B132B)
 ![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white&labelColor=0B132B)
@@ -15,7 +15,7 @@
 <p align="center">
   <img src="preview.png" alt="Yora Paint Preview" width="100%" />
   <br />
-  <sub><em>UI preview snapshot (v1.8.1). Current release on this branch is <strong>v1.9</strong>.</em></sub>
+  <sub><em>UI preview snapshot (v1.8.1). Current release on this branch is <strong>v1.10</strong>.</em></sub>
 </p>
 
 ---
@@ -31,7 +31,8 @@
   - **Stroke (Outline)**: Size, HEX color, and opacity.
   - **Drop Shadow**: HEX color, opacity, angle, distance, and blur.
 - **Full Layer Workflow**: Multi-select layers (`Ctrl` / `Shift` + Click), drag-and-drop reordering, 10 blend modes (`Normal`, `Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`, `Soft Light`, `Hard Light`, `Difference`, `Color`), Opacity (`0–100%`), Blur (`0–40px`), duplicate, and delete.
-- **Built-in Editing Tools**: Move, Free Transform, Rectangle Select (Copy/Cut/Paste/Fill/Clear), Paint Bucket (with tolerance), Gradient (Linear/Radial + transparent end), Soft Eraser, Inline Text Editor, and custom HEX Color Picker with Eyedropper (`💉`).
+- **Built-in Editing Tools**: Move, Free Transform, Rectangle Select (Copy/Cut/Paste/Fill/Clear), Paint Bucket (with tolerance), Gradient (Linear/Radial + transparent end), **Brush Tool** (size, softness, anti-stacking opacity buffer, `Shift` straight-line lock), Soft Eraser, **Magic Eraser** (flood-erase with tolerance, Contiguous/Global toggle & anti-aliased edge smoothing), Inline Text Editor, and custom HEX Color Picker with Eyedropper (`💉`).
+- **Smooth Zoom & Canvas Scrollbars**: Custom `#0B132B` / `#38BDF8` horizontal & vertical scrollbars when zoomed in, wheel vertical scroll, `Shift+Scroll` / 2D trackpad horizontal scroll, `Space+Drag` panning, and `Ctrl+Scroll` zoom-to-cursor.
 - **Local Custom Fonts**: Drop `.ttf`, `.otf`, `.woff`, or `.woff2` files into `fonts/`, hit refresh (`↻`), and use them right away (served with browser caching).
 - **Quick Export**: Export directly to **PNG** or **JPG** from the topbar.
 
@@ -71,13 +72,17 @@ Then open **`http://localhost:3458`** in your browser.
 | `M` | Rectangle Select |
 | `G` | Paint Bucket |
 | `D` | Gradient Tool |
-| `E` | Eraser |
+| `B` | Brush Tool (hold `Shift` while dragging for straight line) |
+| `E` / `Shift+E` | Eraser Tool / switch between Eraser & Magic Eraser (right-click icon for flyout menu) |
+| `[` / `]` | Decrease / increase Brush or Eraser size |
 | `T` | Text Tool (`Ctrl+Enter` or `Esc` to finish inline edit) |
 | `X` | Swap foreground & background colors |
 | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste selection or layer |
 | `Ctrl+D` | Deselect |
 | `Ctrl+0` | Fit canvas to viewport |
+| `Scroll` / `Shift+Scroll` | Scroll canvas vertically / horizontally when zoomed in |
+| `Ctrl+Scroll` | Zoom to cursor |
 | `Arrow Keys` / `Shift + Arrow` | Nudge selected layer (`1px` / `10px`) |
 | `Alt` (hold while dragging) | Temporarily disable auto-snap |
 | `Shift` (hold while resizing) | Temporarily toggle Lock Ratio |
@@ -119,7 +124,7 @@ yora-paint/
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/ping` | Health check & app version (`1.9`) |
+| `GET` | `/api/ping` | Health check & app version (`1.10`) |
 | `GET` | `/api/fonts` | List available fonts in `fonts/` |
 | `POST` | `/api/open-fonts` | Open local `fonts/` folder in OS file manager |
 | `POST` | `/api/shutdown` | Gracefully stop the local server |
