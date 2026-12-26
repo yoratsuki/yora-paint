@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yora Paint</title>
+  <link rel="icon" type="image/x-icon" href="favicon.ico" />
+  <link rel="stylesheet" href="style.css?v=190" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎨 Yora Paint <small style="color:#22d3ee;font-weight:600">v1.9</small></span>
+      <span id="canvasSizeTag" class="size-tag">1280 × 720</span>
+    </div>
+
+    <div class="top-actions">
+      <button id="newProjBtn" class="btn">📄 Baru</button>
+      <button id="addImgBtn" class="btn">🖼️ + Gambar</button>
+      <input id="imgFileInput" type="file" accept="image/*" multiple hidden />
+      <button id="openFontsBtn" class="btn" title="Buka folder fonts/ lalu masukkan file .ttf / .otf">🔤 Font</button>
+      <button id="reloadFontsBtn" class="btn icon-btn" title="Refresh daftar font dari folder fonts/">↻</button>
+
+      <span class="sep"></span>
+      <button id="undoBtn" class="btn icon-btn" title="Undo (Ctrl+Z)">↩</button>
+      <button id="redoBtn" class="btn icon-btn" title="Redo (Ctrl+Y)">↪</button>
+
+      <span class="sep"></span>
+      <div class="zoom-group">
+        <button id="zoomOutBtn" class="btn icon-btn" title="Perkecil">−</button>
+        <span id="zoomVal" class="zoom-val">Fit</span>
+        <button id="zoomInBtn" class="btn icon-btn" title="Perbesar">+</button>
+        <button id="zoomFitBtn" class="btn tiny" title="Pas Layar (Ctrl+0)">Fit</button>
+      </div>
+
+      <span class="sep"></span>
+      <button id="exportPngBtn" class="btn primary">⬇️ PNG</button>
+      <button id="exportJpgBtn" class="btn">⬇️ JPG</button>
+      <button id="shutdownBtn" class="btn danger-btn icon-btn" title="Matikan Server Yora Paint">⏻</button>
+    </div>
+  </header>
+
+  <!-- Context Options Bar (pengaturan khusus alat aktif; warna dipindah ke tool rail kiri) -->
+  <div class="options-bar" id="optionsBar">
+    <!-- Move -->
+    <div class="opt-group" data-for="move">
+      <span class="opt-label">Geser Layer (V)</span>
+      <button id="enterTransformBtn" class="btn tiny cyan">⤢ Free Transform (Ctrl+T)</button>
+      <span class="opt-hint">Auto-snap ke garis tepi &amp; tengah kanvas • Tahan Alt buat bebas • Del hapus layer</span>
+    </div>
+
+    <!-- Free Transform -->
+    <div class="opt-group" data-for="transform" hidden>
+      <span class="opt-label">Free Transform</span>
+      <label class="opt-chk" title="Terkunci otomatis biar gambar tidak gepeng (tahan Shift untuk bebas sementara)">
+        <input id="lockRatioChk" type="checkbox" checked />
+        <span>🔒 Lock Rasio</span>
+      </label>
+      <label class="opt-num">W <input id="tfWidthInput" type="number" min="1" /></label>
+      <label class="opt-num">H <input id="tfHeightInput" type="number" min="1" /></label>
+      <label class="opt-num">Rot <input id="tfRotInput" type="number" step="1" />°</label>
+      <button id="tfDoneBtn" class="btn tiny primary">✓ Selesai (Enter)</button>
+      <span class="opt-hint">Auto-snap tepi kanvas (tahan Alt untuk matikan snap)</span>
+    </div>
+
+    <!-- Rectangle Select -->
+    <div class="opt-group" data-for="select" hidden>
+      <span class="opt-label">Rectangle Select (M)</span>
+      <button id="selCopyBtn" class="btn tiny cyan" title="Copy area seleksi (Ctrl+C)">📋 Copy</button>
+      <button id="selCutBtn" class="btn tiny" title="Cut area seleksi (Ctrl+X)">✂️ Cut</button>
+      <button id="selPasteBtn" class="btn tiny" title="Paste jadi layer baru (Ctrl+V)">📥 Paste</button>
+      <button id="selFillBtn" class="btn tiny">Isi Warna</button>
+      <button id="selClearBtn" class="btn tiny danger-btn">Hapus Area (Del)</button>
+      <button id="selNoneBtn" class="btn tiny">Batal (Ctrl+D)</button>
+    </div>
+
+    <!-- Paint Bucket -->
+    <div class="opt-group" data-for="bucket" hidden>
+      <span class="opt-label">Paint Bucket (G)</span>
+      <label class="opt-range">Tolerance <input id="bucketTol" type="range" min="0" max="120" value="32" /><span id="bucketTolVal">32</span></label>
+      <span class="opt-hint">Pakai warna utama di panel kiri</span>
+    </div>
+
+    <!-- Gradient -->
+    <div class="opt-group" data-for="gradient" hidden>
+      <span class="opt-label">Gradient Tool (D)</span>
+      <label class="opt-chk"><input id="gradTransEnd" type="checkbox" /><span>Akhir Transparan</span></label>
+      <select id="gradType" class="opt-sel">
+        <option value="linear">Linear</option>
+        <option value="radial">Radial</option>
+      </select>
+      <span class="opt-hint">Tarik garis di kanvas (warna awal &amp; akhir di panel kiri)</span>
+    </div>
+
+    <!-- Eraser -->
+    <div class="opt-group" data-for="eraser" hidden>
+      <span class="opt-label">Eraser (E)</span>
+      <label class="opt-range">Ukuran <input id="eraserSize" type="range" min="4" max="240" value="44" /><span id="eraserSizeVal">44px</span></label>
+      <label class="opt-range">Halus <input id="eraserSoft" type="range" min="0" max="100" value="35" /><span id="eraserSoftVal">35%</span></label>
+    </div>
+
+    <!-- Text -->
+    <div class="opt-group" data-for="text" hidden>
+      <span class="opt-label">Text (T)</span>
+      <select id="textFontSelect" class="opt-sel" style="max-width:165px"></select>
+      <label class="opt-num">Size <input id="textSizeInput" type="number" min="10" max="400" value="96" /></label>
+      <button id="textBoldBtn" class="btn tiny"><b>B</b></button>
+      <button id="textItalicBtn" class="btn tiny"><i>I</i></button>
+      <input id="textContentInput" type="text" class="opt-text" placeholder="Atau edit teks di sini..." />
+      <span class="opt-hint">Klik kanvas buat langsung ngetik • Ctrl+Enter selesai</span>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <!-- Left Vertical Tool Rail + Color Swatches -->
+    <aside class="tool-rail">
+      <button class="tool-btn active" data-tool="move" title="Move / Geser Layer (V)">↖<span>Move</span></button>
+      <button class="tool-btn" data-tool="transform" title="Free Transform — Lock Rasio Otomatis (Ctrl+T / Alt+T)">⤢<span>Scale</span></button>
+      <button class="tool-btn" data-tool="select" title="Rectangle Select (M)">▭<span>Select</span></button>
+      <button class="tool-btn" data-tool="bucket" title="Paint Bucket Tool (G)">🪣<span>Bucket</span></button>
+      <button class="tool-btn" data-tool="gradient" title="Gradient Tool (D)">🌗<span>Grad</span></button>
+      <button class="tool-btn" data-tool="eraser" title="Eraser Tool (E)">🧽<span>Erase</span></button>
+      <button class="tool-btn" data-tool="text" title="Text Tool + Custom Font (T)">T<span>Text</span></button>
+
+      <!-- Pemilihan Warna di Samping Kiri + Default Input HEX -->
+      <div class="rail-colors">
+        <div class="swatch-stack">
+          <button id="bgSwatchLabel" type="button" class="swatch-box swatch-bg" title="Warna Kedua / Akhir Gradasi (HEX Picker)">
+            <input id="bgColorInput" type="hidden" value="#0b0d12" />
+          </button>
+          <button id="fgSwatchLabel" type="button" class="swatch-box swatch-fg" title="Warna Utama — Bucket / Gradasi / Teks (HEX Picker)">
+            <input id="fgColorInput" type="hidden" value="#ffffff" />
+          </button>
+        </div>
+        <input id="fgHexInput" class="hex-input rail-hex" type="text" value="#ffffff" maxlength="7" spellcheck="false" title="Kode HEX Warna Utama" />
+        <input id="bgHexInput" class="hex-input rail-hex bg-hex" type="text" value="#0b0d12" maxlength="7" spellcheck="false" title="Kode HEX Warna Kedua (Gradasi)" />
+        <div class="swatch-actions">
+          <button id="swapColorBtn" class="swatch-mini-btn" title="Tukar Warna (X)">⇄</button>
+          <button id="resetColorBtn" class="swatch-mini-btn" title="Reset Putih / Hitam">◩</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Canvas Viewport -->
+    <main class="stage-wrap" id="stageWrap">
+      <div class="canvas-stack" id="canvasStack">
+        <canvas id="mainCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+        <textarea id="inlineTextEditor" class="inline-text-editor" hidden spellcheck="false" rows="1"></textarea>
+      </div>
+      <!-- Pure-DOM Free Transform Box: selalu kelihatan & bisa ditarik DI LUAR batas kanvas -->
+      <div id="tfBox" class="tf-box" hidden>
+        <div class="tf-handle" data-handle="nw"></div>
+        <div class="tf-handle" data-handle="n"></div>
+        <div class="tf-handle" data-handle="ne"></div>
+        <div class="tf-handle" data-handle="e"></div>
+        <div class="tf-handle" data-handle="se"></div>
+        <div class="tf-handle" data-handle="s"></div>
+        <div class="tf-handle" data-handle="sw"></div>
+        <div class="tf-handle" data-handle="w"></div>
+      </div>
+      <div id="transformTooltip" class="tf-tooltip" hidden>W: 0 px<br />H: 0 px</div>
+    </main>
+
+    <!-- Right Layers Panel -->
+    <aside class="layers-panel">
+      <div class="panel-head">
+        <span>Layers</span>
+        <div class="panel-head-acts">
+          <button id="openStyleBtn" class="btn tiny cyan" title="Stroke &amp; Drop Shadow">fx Style</button>
+          <button id="addRasterLayerBtn" class="btn tiny" title="Tambah Layer Kosong">+ Layer</button>
+          <button id="addTextLayerBtn" class="btn tiny" title="Tambah Layer Teks">+ T</button>
+        </div>
+      </div>
+
+      <div class="layer-blend-bar">
+        <div class="layer-ctl-row">
+          <select id="layerBlendSelect" title="Blend Mode">
+            <option value="source-over">Normal</option>
+            <option value="multiply">Multiply</option>
+            <option value="screen">Screen</option>
+            <option value="overlay">Overlay</option>
+            <option value="darken">Darken</option>
+            <option value="lighten">Lighten</option>
+            <option value="soft-light">Soft Light</option>
+            <option value="hard-light">Hard Light</option>
+            <option value="difference">Difference</option>
+            <option value="color">Color</option>
+          </select>
+        </div>
+        <label class="opacity-ctl" title="Transparansi / kejelasan layer">
+          <span class="ctl-name">Opacity</span>
+          <input id="layerOpacitySlider" type="range" min="0" max="100" value="100" />
+          <span id="layerOpacityVal" class="ctl-val">100%</span>
+        </label>
+        <label class="opacity-ctl" title="Efek blur / buram pada layer">
+          <span class="ctl-name">Blur</span>
+          <input id="layerBlurSlider" type="range" min="0" max="40" step="0.5" value="0" />
+          <span id="layerBlurVal" class="ctl-val">0px</span>
+        </label>
+      </div>
+
+      <div id="layerList" class="layer-list"></div>
+
+      <div class="layer-footer">
+        <button id="layerUpBtn" class="btn tiny" title="Naikkan Layer">▲</button>
+        <button id="layerDownBtn" class="btn tiny" title="Turunkan Layer">▼</button>
+        <button id="layerDupBtn" class="btn tiny" title="Duplikat Layer">⧉</button>
+        <button id="layerDelBtn" class="btn tiny danger-btn" style="margin-left:auto" title="Hapus Layer (Del)">🗑️</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Modal: New Project (3 Preset Bingkai) -->
+  <div id="newProjModal" class="modal-backdrop">
+    <div class="modal-box new-proj-box">
+      <div class="modal-head">
+        <h3>📄 Project Baru — Pilih Bingkai</h3>
+        <button id="closeNewProjBtn" class="icon-close">&times;</button>
+      </div>
+      <div class="preset-grid">
+        <button class="preset-card" data-w="1080" data-h="1920" data-name="Thumbnail Shorts">
+          <div class="preset-preview ratio-916">9:16</div>
+          <div class="preset-title">Thumbnail Shorts</div>
+          <div class="preset-dim">1080 × 1920 px</div>
+        </button>
+        <button class="preset-card" data-w="1280" data-h="720" data-name="Thumbnail Video Panjang">
+          <div class="preset-preview ratio-169">16:9</div>
+          <div class="preset-title">Video Panjang</div>
+          <div class="preset-dim">1280 × 720 px</div>
+        </button>
+        <button class="preset-card" data-w="1080" data-h="1080" data-name="Kotak 1:1">
+          <div class="preset-preview ratio-11">1:1</div>
+          <div class="preset-title">Kotak 1:1</div>
+          <div class="preset-dim">1080 × 1080 px</div>
+        </button>
+      </div>
+      <label class="bg-choice">
+        <span>Background awal:</span>
+        <select id="newProjBg">
+          <option value="#ffffff" selected>Putih (#FFFFFF)</option>
+          <option value="transparent">Transparan</option>
+          <option value="#111216">Gelap (#111216)</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <!-- Modal: Layer Style (Stroke & Drop Shadow) -->
+  <div id="styleModal" class="floating-modal-wrap" hidden>
+    <div id="styleModalBox" class="modal-box style-box">
+      <div id="styleModalHead" class="modal-head drag-head" title="Tarik untuk menggeser jendela Layer Style">
+        <h3>✨ Layer Style — <span id="styleLayerName">Layer</span></h3>
+        <button id="closeStyleBtn" class="icon-close">&times;</button>
+      </div>
+
+      <div id="stBgSection" class="style-section">
+        <label class="style-toggle">
+          <input id="stBgOn" type="checkbox" />
+          <span>🏷️ Background Kotak (Label Teks)</span>
+        </label>
+        <div class="style-grid">
+          <label>Warna Kotak (HEX)
+            <div class="color-hex-pair">
+              <input id="stBgHex" class="hex-input" type="text" value="#FFF000" maxlength="7" spellcheck="false" />
+              <button id="stBgSwatch" type="button" class="mini-swatch" style="background:#FFF000" title="Pilih Warna Background Kotak (HEX)"></button>
+              <input id="stBgColor" type="hidden" value="#FFF000" />
+            </div>
+          </label>
+          <label>Opacity
+            <div class="range-pair">
+              <input id="stBgOpacity" type="range" min="0" max="100" value="100" />
+              <span id="stBgOpacityVal">100%</span>
+            </div>
+          </label>
+          <label>Padding Kiri-Kanan (px)
+            <div class="range-pair">
+              <input id="stBgPadX" type="range" min="0" max="100" value="24" />
+              <span id="stBgPadXVal">24px</span>
+            </div>
+          </label>
+          <label>Padding Atas-Bawah (px)
+            <div class="range-pair">
+              <input id="stBgPadY" type="range" min="0" max="80" value="10" />
+              <span id="stBgPadYVal">10px</span>
+            </div>
+          </label>
+          <label>Sudut Bulat (px)
+            <div class="range-pair">
+              <input id="stBgRadius" type="range" min="0" max="80" value="10" />
+              <span id="stBgRadiusVal">10px</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="style-section">
+        <label class="style-toggle">
+          <input id="stStrokeOn" type="checkbox" />
+          <span>Stroke (Outline)</span>
+        </label>
+        <div class="style-grid">
+          <label>Ukuran (px)
+            <div class="range-pair">
+              <input id="stStrokeSize" type="range" min="1" max="50" value="8" />
+              <span id="stStrokeSizeVal">8px</span>
+            </div>
+          </label>
+          <label>Warna (HEX)
+            <div class="color-hex-pair">
+              <input id="stStrokeHex" class="hex-input" type="text" value="#000000" maxlength="7" spellcheck="false" />
+              <button id="stStrokeSwatch" type="button" class="mini-swatch" style="background:#000000" title="Pilih Warna Stroke (HEX)"></button>
+              <input id="stStrokeColor" type="hidden" value="#000000" />
+            </div>
+          </label>
+          <label>Opacity
+            <div class="range-pair">
+              <input id="stStrokeOpacity" type="range" min="0" max="100" value="100" />
+              <span id="stStrokeOpacityVal">100%</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="style-section">
+        <label class="style-toggle">
+          <input id="stShadowOn" type="checkbox" />
+          <span>Drop Shadow</span>
+        </label>
+        <div class="style-grid">
+          <label>Warna (HEX)
+            <div class="color-hex-pair">
+              <input id="stShadowHex" class="hex-input" type="text" value="#000000" maxlength="7" spellcheck="false" />
+              <button id="stShadowSwatch" type="button" class="mini-swatch" style="background:#000000" title="Pilih Warna Shadow (HEX)"></button>
+              <input id="stShadowColor" type="hidden" value="#000000" />
+            </div>
+          </label>
+          <label>Opacity
+            <div class="range-pair">
+              <input id="stShadowOpacity" type="range" min="0" max="100" value="75" />
+              <span id="stShadowOpacityVal">75%</span>
+            </div>
+          </label>
+          <label>Sudut (°)
+            <div class="range-pair">
+              <input id="stShadowAngle" type="range" min="0" max="360" value="135" />
+              <span id="stShadowAngleVal">135°</span>
+            </div>
+          </label>
+          <label>Jarak (px)
+            <div class="range-pair">
+              <input id="stShadowDist" type="range" min="0" max="80" value="10" />
+              <span id="stShadowDistVal">10px</span>
+            </div>
+          </label>
+          <label>Blur / Size (px)
+            <div class="range-pair">
+              <input id="stShadowBlur" type="range" min="0" max="80" value="16" />
+              <span id="stShadowBlurVal">16px</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="styleResetBtn" class="btn small">Reset Style</button>
+        <button id="styleOkBtn" class="btn primary small">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div id="dropOverlay" class="drop-overlay" hidden>
+    <div class="drop-card">
+      <div style="font-size:34px;margin-bottom:8px">🖼️</div>
+      <div style="font-size:15px;font-weight:700;color:#fff">Lepas gambar di sini untuk masuk sebagai Layer baru</div>
+    </div>
+  </div>
+
+  <!-- Custom HEX Color Picker Popover (selalu default HEX, 60 FPS, + Eyedropper) -->
+  <div id="hexPickerPopover" class="hex-picker" hidden>
+    <div id="cpSvBox" class="cp-sv-box">
+      <div class="cp-sv-white"></div>
+      <div class="cp-sv-black"></div>
+      <div id="cpSvCursor" class="cp-sv-cursor"></div>
+    </div>
+    <div class="cp-mid-row">
+      <button id="cpEyeDropBtn" type="button" class="cp-eye-btn" title="Ambil Warna dari Layar (Eyedropper)">💉</button>
+      <div id="cpPreviewDot" class="cp-preview-dot"></div>
+      <div id="cpHueBar" class="cp-hue-bar">
+        <div id="cpHueThumb" class="cp-hue-thumb"></div>
+      </div>
+    </div>
+    <div class="cp-hex-row">
+      <span class="cp-hex-tag">HEX</span>
+      <input id="cpHexInput" type="text" class="cp-hex-input" value="#FFFFFF" maxlength="7" spellcheck="false" />
+      <button id="cpCloseBtn" type="button" class="btn tiny primary">OK</button>
+    </div>
+    <div id="cpQuickSwatches" class="cp-quick-swatches">
+      <button type="button" data-hex="#ffffff" style="background:#ffffff" title="#FFFFFF"></button>
+      <button type="button" data-hex="#0b132b" style="background:#0b132b" title="#0B132B"></button>
+      <button type="button" data-hex="#fff000" style="background:#fff000" title="#FFF000"></button>
+      <button type="button" data-hex="#000000" style="background:#000000" title="#000000"></button>
+      <button type="button" data-hex="#ef4444" style="background:#ef4444" title="#EF4444"></button>
+      <button type="button" data-hex="#22d3ee" style="background:#22d3ee" title="#22D3EE"></button>
+      <button type="button" data-hex="#22c55e" style="background:#22c55e" title="#22C55E"></button>
+      <button type="button" data-hex="#a855f7" style="background:#a855f7" title="#A855F7"></button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js?v=190"></script>
+</body>
+</html>
