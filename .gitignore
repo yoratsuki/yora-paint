@@ -27,6 +27,11 @@ cache_import/
 fonts/*
 !fonts/.gitkeep
 
+# Tool dan model AI lokal hasil unduhan (tools/ sudah diabaikan di atas)
+models/
+public/vendor/
+*.tmp
+
 # Log, OS & Node artifacts
 *.log
 node_modules/
