@@ -982,6 +982,8 @@
     renderAll();
     renderLayerList();
     syncToolUI();
+    // Restore autosave / buka file tidak boleh tertutup modal pilihan preset startup.
+    document.getElementById("newProjModal").hidden = true;
     autosaveReady = true;
     markProjectDirty();
     showToast(`${sourceLabel} dibuka: ${layers.length} layer (${docW}×${docH})`, 1800);
