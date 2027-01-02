@@ -1,4 +1,4 @@
-/* Yora Paint v1.10 — Fast Zero-Dependency Local Image & Thumbnail Editor */
+/* Yora Paint v1.11 — Fast Zero-Dependency Local Image & Thumbnail Editor */
 (() => {
   const mainCanvas = document.getElementById("mainCanvas");
   const mainCtx = mainCanvas.getContext("2d");
@@ -18,9 +18,11 @@
   const toastEl = document.getElementById("toast");
   const inlineTextEditor = document.getElementById("inlineTextEditor");
   const tfBox = document.getElementById("tfBox");
+  const APP_VERSION = "1.11";
   let renderRafId = 0;
   function scheduleRender() {
     if (renderRafId) return;
+    markProjectDirty();
     renderRafId = requestAnimationFrame(() => { renderRafId = 0; renderAll(); });
   }
 
@@ -510,6 +512,55 @@
   }
 
   // --- Layer Creation & Deletion ---
+  function cloneCanvas(sourceCanvas) {
+    const copy = document.createElement("canvas");
+    copy.width = sourceCanvas.width;
+    copy.height = sourceCanvas.height;
+    copy.getContext("2d").drawImage(sourceCanvas, 0, 0);
+    return copy;
+  }
+
+  function makeRasterLayer(canvas, options = {}) {
+    return {
+      id: options.id || uid(),
+      type: "raster",
+      name: options.name || `Layer ${nextLayerNum++}`,
+      visible: options.visible !== false,
+      opacity: clampNumber(options.opacity, 0, 100, 100),
+      blur: clampNumber(options.blur, 0, 100, 0),
+      blend: BLEND_MODES.has(options.blend) ? options.blend : "source-over",
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      w: options.w ?? canvas.width,
+      h: options.h ?? canvas.height,
+      rotation: options.rotation || 0,
+      canvas,
+      pixelRev: options.pixelRev || 0,
+      style: options.style ? sanitizeStyle(options.style) : DEFAULT_STYLE(),
+      _fxCache: null
+    };
+  }
+
+  // Jalur bersama untuk gambar impor, paste, dan hasil AI (mis. cut-out ISNet).
+  // Secara default canvas disalin supaya pemanggil bebas memakai ulang canvas asalnya.
+  function addRasterLayerFromCanvas(sourceCanvas, options = {}) {
+    if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) {
+      throw new Error("Canvas layer raster tidak valid.");
+    }
+    if (options.pushUndoHistory) pushUndo();
+    const canvas = options.cloneCanvas === false ? sourceCanvas : cloneCanvas(sourceCanvas);
+    const layer = makeRasterLayer(canvas, options);
+    const insertIndex = Number.isInteger(options.insertIndex)
+      ? Math.max(0, Math.min(layers.length, options.insertIndex))
+      : layers.length;
+    layers.splice(insertIndex, 0, layer);
+    if (options.select !== false) setSingleSelected(layer.id);
+    renderAll();
+    renderLayerList();
+    syncToolUI();
+    return layer;
+  }
+
   function createRasterLayer(name, fillBg = null) {
     const cv = document.createElement("canvas");
     cv.width = docW;
@@ -519,26 +570,11 @@
       c.fillStyle = fillBg;
       c.fillRect(0, 0, docW, docH);
     }
-    return {
-      id: uid(),
-      type: "raster",
-      name: name || `Layer ${nextLayerNum++}`,
-      visible: true,
-      opacity: 100,
-      blend: "source-over",
-      x: 0,
-      y: 0,
-      w: docW,
-      h: docH,
-      rotation: 0,
-      canvas: cv,
-      style: DEFAULT_STYLE()
-    };
+    return makeRasterLayer(cv, { name: name || undefined, x: 0, y: 0, w: docW, h: docH });
   }
 
   function addImageAsLayer(img, fileName) {
     closeInlineTextEditor(true);
-    pushUndo();
     const cv = document.createElement("canvas");
     cv.width = img.naturalWidth;
     cv.height = img.naturalHeight;
@@ -547,26 +583,15 @@
     const fit = Math.min((docW * 0.85) / img.naturalWidth, (docH * 0.85) / img.naturalHeight, 1);
     const w = Math.round(img.naturalWidth * fit);
     const h = Math.round(img.naturalHeight * fit);
-    const layer = {
-      id: uid(),
-      type: "raster",
+    const layer = addRasterLayerFromCanvas(cv, {
       name: (fileName || "Gambar").replace(/\.[^.]+$/, ""),
-      visible: true,
-      opacity: 100,
-      blend: "source-over",
       x: Math.round((docW - w) / 2),
       y: Math.round((docH - h) / 2),
       w,
       h,
-      rotation: 0,
-      canvas: cv,
-      style: DEFAULT_STYLE()
-    };
-    layers.push(layer);
-    setSingleSelected( layer.id);
-    renderAll();
-    renderLayerList();
-    syncToolUI();
+      cloneCanvas: false,
+      pushUndoHistory: true
+    });
     showToast(`🖼️ Layer "${layer.name}" ditambahkan`);
   }
 
@@ -668,6 +693,455 @@
     showToast(`🗑️ ${selList.length} layer dihapus`, 1000);
   }
 
+  // --- Project Save/Load (.yorapaint) + Autosave IndexedDB ---
+  const PROJECT_SCHEMA_VERSION = 1;
+  const AUTOSAVE_DB = "yora-paint";
+  const AUTOSAVE_STORE = "autosave";
+  const AUTOSAVE_KEY = "latest";
+  const BLEND_MODES = new Set([
+    "source-over", "multiply", "screen", "overlay", "darken", "lighten",
+    "soft-light", "hard-light", "difference", "color"
+  ]);
+  const autosaveStatusEl = document.getElementById("autosaveStatus");
+  let projectName = "proyek-yora-paint";
+  let docBackground = "#ffffff";
+  let autosaveReady = false;
+  let autosaveTimer = null;
+  let autosaveFirstDirtyAt = 0;
+  let autosaveRevision = 0;
+  let autosaveSavedRevision = 0;
+  let autosaveWriting = false;
+  let autosaveWriteQueued = false;
+
+  function setAutosaveStatus(text) {
+    if (autosaveStatusEl) autosaveStatusEl.textContent = text;
+  }
+
+  function clampNumber(value, min, max, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function sanitizeStyle(rawStyle) {
+    const defaults = DEFAULT_STYLE();
+    const raw = rawStyle && typeof rawStyle === "object" ? rawStyle : {};
+    const color = (value, fallback) => normalizeHex(String(value || "")) || fallback;
+    return {
+      strokeOn: Boolean(raw.strokeOn),
+      strokeSize: clampNumber(raw.strokeSize, 0, 200, defaults.strokeSize),
+      strokeColor: color(raw.strokeColor, defaults.strokeColor),
+      strokeOpacity: clampNumber(raw.strokeOpacity, 0, 100, defaults.strokeOpacity),
+      shadowOn: Boolean(raw.shadowOn),
+      shadowColor: color(raw.shadowColor, defaults.shadowColor),
+      shadowOpacity: clampNumber(raw.shadowOpacity, 0, 100, defaults.shadowOpacity),
+      shadowAngle: clampNumber(raw.shadowAngle, -360, 720, defaults.shadowAngle),
+      shadowDist: clampNumber(raw.shadowDist, 0, 500, defaults.shadowDist),
+      shadowBlur: clampNumber(raw.shadowBlur, 0, 500, defaults.shadowBlur),
+      bgOn: Boolean(raw.bgOn),
+      bgColor: color(raw.bgColor, defaults.bgColor),
+      bgOpacity: clampNumber(raw.bgOpacity, 0, 100, defaults.bgOpacity),
+      bgPadX: clampNumber(raw.bgPadX, 0, 500, defaults.bgPadX),
+      bgPadY: clampNumber(raw.bgPadY, 0, 500, defaults.bgPadY),
+      bgRadius: clampNumber(raw.bgRadius, 0, 500, defaults.bgRadius)
+    };
+  }
+
+  function canvasToPngBlob(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error("Gagal mengenkode layer raster ke PNG."));
+      }, "image/png");
+    });
+  }
+
+  async function serializeProject({ forAutosave = false } = {}) {
+    const serializedLayers = [];
+    for (const l of layers) {
+      const base = {
+        id: l.id,
+        type: l.type,
+        name: l.name,
+        visible: l.visible !== false,
+        opacity: clampNumber(l.opacity, 0, 100, 100),
+        blur: clampNumber(l.blur, 0, 100, 0),
+        blend: BLEND_MODES.has(l.blend) ? l.blend : "source-over",
+        x: l.x,
+        y: l.y,
+        w: l.w,
+        h: l.h,
+        rotation: l.rotation || 0,
+        style: sanitizeStyle(l.style)
+      };
+      if (l.type === "text") {
+        base.text = l.text || "";
+        base.fontFamily = l.fontFamily || "Impact";
+        base.fontSize = l.fontSize || 96;
+        base.color = normalizeHex(l.color || "") || "#ffffff";
+        base.bold = Boolean(l.bold);
+        base.italic = Boolean(l.italic);
+      } else {
+        base.canvasWidth = l.canvas.width;
+        base.canvasHeight = l.canvas.height;
+        if (forAutosave) base.pngBlob = await canvasToPngBlob(l.canvas);
+        else base.pngDataUrl = l.canvas.toDataURL("image/png");
+      }
+      serializedLayers.push(base);
+    }
+
+    return {
+      app: "Yora Paint",
+      schemaVersion: PROJECT_SCHEMA_VERSION,
+      appVersion: APP_VERSION,
+      savedAt: new Date().toISOString(),
+      name: projectName,
+      canvas: {
+        width: docW,
+        height: docH,
+        background: docBackground
+      },
+      selectedId,
+      selectedIds: Array.from(selectedIds),
+      nextLayerNum,
+      layers: serializedLayers
+    };
+  }
+
+  function projectError(message) {
+    return new Error(message);
+  }
+
+  function validateProjectData(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw projectError("File proyek tidak valid: struktur JSON tidak dikenali.");
+    }
+    if (data.app && data.app !== "Yora Paint") {
+      throw projectError("File ini bukan proyek Yora Paint.");
+    }
+    if (data.schemaVersion !== PROJECT_SCHEMA_VERSION) {
+      throw projectError(
+        Number(data.schemaVersion) > PROJECT_SCHEMA_VERSION
+          ? "File proyek dibuat versi Yora Paint yang lebih baru."
+          : "Versi format proyek tidak didukung."
+      );
+    }
+    const canvas = data.canvas;
+    if (!canvas || typeof canvas !== "object") {
+      throw projectError("File proyek tidak valid: ukuran kanvas tidak ada.");
+    }
+    const width = Math.round(clampNumber(canvas.width, 0, 8192, 0));
+    const height = Math.round(clampNumber(canvas.height, 0, 8192, 0));
+    if (width < 16 || height < 16 || width * height > 80000000) {
+      throw projectError("File proyek tidak valid: ukuran kanvas di luar batas aman.");
+    }
+    if (!Array.isArray(data.layers) || data.layers.length < 1 || data.layers.length > 250) {
+      throw projectError("File proyek tidak valid: daftar layer kosong atau terlalu banyak.");
+    }
+
+    const usedIds = new Set();
+    const normalizedLayers = data.layers.map((raw, index) => {
+      if (!raw || typeof raw !== "object" || !["raster", "text"].includes(raw.type)) {
+        throw projectError(`File proyek tidak valid: layer ke-${index + 1} tidak dikenali.`);
+      }
+      let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.slice(0, 80) : uid();
+      if (usedIds.has(id)) id = uid();
+      usedIds.add(id);
+
+      const layer = {
+        id,
+        type: raw.type,
+        name: String(raw.name || `Layer ${index + 1}`).slice(0, 200),
+        visible: raw.visible !== false,
+        opacity: clampNumber(raw.opacity, 0, 100, 100),
+        blur: clampNumber(raw.blur, 0, 100, 0),
+        blend: BLEND_MODES.has(raw.blend) ? raw.blend : "source-over",
+        x: clampNumber(raw.x, -20000, 20000, 0),
+        y: clampNumber(raw.y, -20000, 20000, 0),
+        w: clampNumber(raw.w, 1, 20000, width),
+        h: clampNumber(raw.h, 1, 20000, height),
+        rotation: clampNumber(raw.rotation, -3600, 3600, 0),
+        style: sanitizeStyle(raw.style)
+      };
+
+      if (raw.type === "text") {
+        layer.text = String(raw.text || "").slice(0, 100000);
+        layer.fontFamily = String(raw.fontFamily || "Impact").slice(0, 100);
+        layer.fontSize = clampNumber(raw.fontSize, 8, 1000, 96);
+        layer.color = normalizeHex(String(raw.color || "")) || "#ffffff";
+        layer.bold = Boolean(raw.bold);
+        layer.italic = Boolean(raw.italic);
+      } else {
+        const canvasWidth = Math.round(clampNumber(raw.canvasWidth, 0, 8192, 0));
+        const canvasHeight = Math.round(clampNumber(raw.canvasHeight, 0, 8192, 0));
+        if (canvasWidth < 1 || canvasHeight < 1 || canvasWidth * canvasHeight > 80000000) {
+          throw projectError(`File proyek tidak valid: ukuran gambar layer "${layer.name}" tidak aman.`);
+        }
+        const hasDataUrl = typeof raw.pngDataUrl === "string" &&
+          /^data:image\/png;base64,[A-Za-z0-9+/=\s]+$/.test(raw.pngDataUrl);
+        const hasBlob = typeof Blob !== "undefined" && raw.pngBlob instanceof Blob &&
+          raw.pngBlob.type === "image/png";
+        if (!hasDataUrl && !hasBlob) {
+          throw projectError(`File proyek tidak valid: data PNG layer "${layer.name}" tidak ada.`);
+        }
+        layer.canvasWidth = canvasWidth;
+        layer.canvasHeight = canvasHeight;
+        layer.pngDataUrl = hasDataUrl ? raw.pngDataUrl : null;
+        layer.pngBlob = hasBlob ? raw.pngBlob : null;
+      }
+      return layer;
+    });
+
+    const background = canvas.background === "transparent"
+      ? "transparent"
+      : (normalizeHex(String(canvas.background || "")) || "transparent");
+    const selected = normalizedLayers.some(l => l.id === data.selectedId)
+      ? data.selectedId
+      : normalizedLayers[normalizedLayers.length - 1].id;
+    const selectedList = Array.isArray(data.selectedIds)
+      ? data.selectedIds.filter(id => usedIds.has(id))
+      : [];
+
+    return {
+      name: String(data.name || "proyek-yora-paint").slice(0, 120),
+      canvas: { width, height, background },
+      selectedId: selected,
+      selectedIds: selectedList.length ? selectedList : [selected],
+      nextLayerNum: Math.max(1, Math.round(clampNumber(data.nextLayerNum, 1, 100000, 1))),
+      layers: normalizedLayers
+    };
+  }
+
+  function loadImageSource(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(projectError("Data PNG salah satu layer rusak."));
+      img.src = src;
+    });
+  }
+
+  async function decodeRasterCanvas(layer) {
+    let bitmap = null;
+    let objectUrl = null;
+    try {
+      if (layer.pngBlob && window.createImageBitmap) {
+        bitmap = await createImageBitmap(layer.pngBlob);
+      } else {
+        const src = layer.pngDataUrl || (objectUrl = URL.createObjectURL(layer.pngBlob));
+        bitmap = await loadImageSource(src);
+      }
+      const sourceWidth = bitmap.naturalWidth || bitmap.width;
+      const sourceHeight = bitmap.naturalHeight || bitmap.height;
+      if (sourceWidth !== layer.canvasWidth || sourceHeight !== layer.canvasHeight) {
+        throw projectError(`Data PNG layer "${layer.name}" tidak cocok dengan ukuran yang tercatat.`);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = sourceWidth;
+      canvas.height = sourceHeight;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      return canvas;
+    } finally {
+      if (bitmap && typeof bitmap.close === "function") bitmap.close();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function applyProjectData(data, { sourceLabel = "Proyek" } = {}) {
+    const project = validateProjectData(data);
+    const decodedLayers = [];
+    for (const layer of project.layers) {
+      if (layer.type === "raster") {
+        const canvas = await decodeRasterCanvas(layer);
+        const { canvasWidth, canvasHeight, pngDataUrl, pngBlob, ...rest } = layer;
+        decodedLayers.push({ ...rest, canvas, pixelRev: 0, _fxCache: null });
+      } else {
+        decodedLayers.push({ ...layer, _fxCache: null });
+      }
+    }
+
+    closeInlineTextEditor(false);
+    docW = project.canvas.width;
+    docH = project.canvas.height;
+    docBackground = project.canvas.background;
+    projectName = project.name || "proyek-yora-paint";
+    mainCanvas.width = docW;
+    mainCanvas.height = docH;
+    overlayCanvas.width = docW;
+    overlayCanvas.height = docH;
+    canvasSizeTag.textContent = `${docW} × ${docH}`;
+    layers = decodedLayers;
+    selectedId = project.selectedId;
+    selectedIds = new Set(project.selectedIds);
+    nextLayerNum = project.nextLayerNum;
+    selection = null;
+    activeGuides = [];
+    undoStack = [];
+    redoStack = [];
+    fitZoom();
+    renderAll();
+    renderLayerList();
+    syncToolUI();
+    autosaveReady = true;
+    markProjectDirty();
+    showToast(`${sourceLabel} dibuka: ${layers.length} layer (${docW}×${docH})`, 1800);
+  }
+
+  function safeProjectFileName(name) {
+    const base = String(name || "proyek-yora-paint")
+      .replace(/\.yorapaint$/i, "")
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+      .trim()
+      .slice(0, 80) || "proyek-yora-paint";
+    return `${base}.yorapaint`;
+  }
+
+  async function saveProjectFile() {
+    closeInlineTextEditor(true);
+    try {
+      setAutosaveStatus("Menyiapkan file proyek...");
+      const project = await serializeProject();
+      const blob = new Blob([JSON.stringify(project)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeProjectFileName(projectName);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Proyek disimpan: ${a.download}`, 1800);
+      markProjectDirty();
+    } catch (err) {
+      console.error(err);
+      showToast("Gagal menyimpan proyek. Coba lagi ya.", 2600);
+      setAutosaveStatus("Autosave aktif");
+    }
+  }
+
+  async function openProjectFile(file) {
+    if (!file) return;
+    if (file.size > 300 * 1024 * 1024) {
+      showToast("File proyek terlalu besar (maksimal 300 MB).", 2800);
+      return;
+    }
+    try {
+      setAutosaveStatus("Membuka proyek...");
+      const text = await file.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (_) {
+        throw projectError("File proyek rusak: isinya bukan JSON .yorapaint yang valid.");
+      }
+      if (!data.name) data.name = file.name.replace(/\.yorapaint$/i, "");
+      await applyProjectData(data, { sourceLabel: "Proyek" });
+    } catch (err) {
+      console.error(err);
+      showToast(err?.message || "Gagal membuka file proyek.", 3600);
+      setAutosaveStatus(autosaveReady ? "Autosave aktif" : "Autosave menunggu");
+    }
+  }
+
+  function openAutosaveDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("IndexedDB tidak tersedia di browser ini."));
+        return;
+      }
+      const request = indexedDB.open(AUTOSAVE_DB, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(AUTOSAVE_STORE)) {
+          db.createObjectStore(AUTOSAVE_STORE);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Gagal membuka IndexedDB."));
+    });
+  }
+
+  async function autosaveDbRequest(mode, action) {
+    const db = await openAutosaveDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(AUTOSAVE_STORE, mode);
+        const store = tx.objectStore(AUTOSAVE_STORE);
+        const request = action(store);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("Transaksi IndexedDB gagal."));
+        tx.onerror = () => reject(tx.error || new Error("Transaksi IndexedDB gagal."));
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  function markProjectDirty() {
+    if (!autosaveReady) return;
+    autosaveRevision++;
+    const now = Date.now();
+    if (!autosaveFirstDirtyAt) autosaveFirstDirtyAt = now;
+    const elapsed = now - autosaveFirstDirtyAt;
+    const delay = Math.max(0, Math.min(1200, 6000 - elapsed));
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => { flushAutosave(); }, delay);
+    setAutosaveStatus("Autosave menunggu...");
+  }
+
+  async function flushAutosave() {
+    if (!autosaveReady) return;
+    if (autosaveWriting) {
+      autosaveWriteQueued = true;
+      return;
+    }
+    if (autosaveSavedRevision === autosaveRevision) return;
+
+    autosaveWriting = true;
+    const revisionAtStart = autosaveRevision;
+    try {
+      setAutosaveStatus("Autosave menyimpan...");
+      const project = await serializeProject({ forAutosave: true });
+      await autosaveDbRequest("readwrite", store => store.put({
+        savedAt: project.savedAt,
+        project
+      }, AUTOSAVE_KEY));
+      autosaveSavedRevision = revisionAtStart;
+      if (autosaveRevision === revisionAtStart) autosaveFirstDirtyAt = 0;
+      const time = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+      setAutosaveStatus(`Autosave ${time}`);
+    } catch (err) {
+      console.error("Autosave gagal:", err);
+      setAutosaveStatus("Autosave gagal");
+    } finally {
+      autosaveWriting = false;
+      if (autosaveWriteQueued || autosaveSavedRevision !== autosaveRevision) {
+        autosaveWriteQueued = false;
+        clearTimeout(autosaveTimer);
+        autosaveTimer = setTimeout(() => { flushAutosave(); }, 500);
+      }
+    }
+  }
+
+  async function restoreAutosaveOnBoot() {
+    try {
+      const record = await autosaveDbRequest("readonly", store => store.get(AUTOSAVE_KEY));
+      if (record?.project) {
+        await applyProjectData(record.project, { sourceLabel: "Autosave terakhir" });
+        setAutosaveStatus("Autosave dipulihkan");
+        return;
+      }
+    } catch (err) {
+      console.error("Gagal memulihkan autosave:", err);
+      showToast("Autosave terakhir tidak bisa dipulihkan, mulai dari kanvas baru.", 3200);
+    }
+    autosaveReady = true;
+    markProjectDirty();
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushAutosave();
+  });
+  window.addEventListener("pagehide", () => { flushAutosave(); });
+
   // --- Inline Live Text Editor (Langsung Ketik di Atas Kanvas!) ---
   function syncInlineEditorGeometry(l) {
     if (!l || editingTextId !== l.id) return;
@@ -753,6 +1227,7 @@
     l.name = (l.text.trim().split("\n")[0] || "Teks").slice(0, 22);
     document.getElementById("textContentInput").value = l.text;
     syncInlineEditorGeometry(l);
+    markProjectDirty();
     const rowName = layerListEl.querySelector(`.layer-item[data-layer-id="${l.id}"] .layer-name`);
     if (rowName) rowName.textContent = l.name;
   });
@@ -891,27 +1366,20 @@
         style: { ...(clipboardItem.style || DEFAULT_STYLE()) }
       };
     } else {
-      const cv = document.createElement("canvas");
-      cv.width = clipboardItem.canvas.width;
-      cv.height = clipboardItem.canvas.height;
-      cv.getContext("2d").drawImage(clipboardItem.canvas, 0, 0);
-      newLayer = {
-        id: uid(),
-        type: "raster",
+      newLayer = addRasterLayerFromCanvas(clipboardItem.canvas, {
         name: clipboardItem.name,
-        visible: true,
-        opacity: 100,
-        blend: "source-over",
         x: clipboardItem.x + offset,
         y: clipboardItem.y + offset,
         w: clipboardItem.w,
         h: clipboardItem.h,
         rotation: clipboardItem.rotation || 0,
-        canvas: cv,
-        style: { ...(clipboardItem.style || DEFAULT_STYLE()) }
-      };
+        style: clipboardItem.style || DEFAULT_STYLE()
+      });
+      selection = null;
+      setTool("move");
+      showToast("📥 Paste jadi layer baru! Langsung geser aja", 1300);
+      return true;
     }
-
     layers.push(newLayer);
     setSingleSelected( newLayer.id);
     selection = null;
@@ -1130,7 +1598,7 @@
   }
 
   // --- Project Init & Viewport Fit ---
-  function initProject(w, h, bg = "transparent") {
+  function initProject(w, h, bg = "transparent", options = {}) {
     closeInlineTextEditor(false);
     docW = w;
     docH = h;
@@ -1142,6 +1610,8 @@
     selection = null;
     activeGuides = [];
     nextLayerNum = 1;
+    projectName = options.name || "proyek-yora-paint";
+    docBackground = bg;
     undoStack = [];
     redoStack = [];
 
@@ -1153,6 +1623,10 @@
     renderAll();
     renderLayerList();
     syncToolUI();
+    if (options.autosave !== false) {
+      autosaveReady = true;
+      markProjectDirty();
+    }
   }
 
   function getPanBounds() {
@@ -1484,6 +1958,7 @@
   function renderAll() {
     renderMainCanvas();
     renderOverlay();
+    markProjectDirty();
   }
 
   setInterval(() => {
@@ -2820,13 +3295,17 @@
 
   document.getElementById("addRasterLayerBtn").addEventListener("click", () => {
     closeInlineTextEditor(true);
-    pushUndo();
-    const l = createRasterLayer();
-    layers.push(l);
-    setSingleSelected( l.id);
-    renderAll();
-    renderLayerList();
-    syncToolUI();
+    const blank = document.createElement("canvas");
+    blank.width = docW;
+    blank.height = docH;
+    addRasterLayerFromCanvas(blank, {
+      x: 0,
+      y: 0,
+      w: docW,
+      h: docH,
+      cloneCanvas: false,
+      pushUndoHistory: true
+    });
   });
 
   document.getElementById("addTextLayerBtn").addEventListener("click", () => {
@@ -2857,22 +3336,31 @@
     const l = getSelectedLayer();
     if (!l) return;
     closeInlineTextEditor(true);
+    if (l.type !== "text") {
+      addRasterLayerFromCanvas(l.canvas, {
+        name: `${l.name} copy`,
+        visible: l.visible,
+        opacity: l.opacity,
+        blur: l.blur || 0,
+        blend: l.blend,
+        x: l.x + 18,
+        y: l.y + 18,
+        w: l.w,
+        h: l.h,
+        rotation: l.rotation || 0,
+        style: l.style,
+        pushUndoHistory: true
+      });
+      return;
+    }
     pushUndo();
     const copy = { ...l, id: uid(), name: l.name + " copy", x: l.x + 18, y: l.y + 18, style: { ...l.style } };
-    if (l.type !== "text") {
-      const cv = document.createElement("canvas");
-      cv.width = l.canvas.width;
-      cv.height = l.canvas.height;
-      cv.getContext("2d").drawImage(l.canvas, 0, 0);
-      copy.canvas = cv;
-    }
     layers.push(copy);
-    setSingleSelected( copy.id);
+    setSingleSelected(copy.id);
     renderAll();
     renderLayerList();
     syncToolUI();
   });
-
   document.getElementById("layerDelBtn").addEventListener("click", deleteSelectedLayer);
 
   // --- Layer Style Modal (Stroke & Drop Shadow) ---
@@ -3074,6 +3562,15 @@
     });
   });
 
+  // --- Project Save/Load Buttons ---
+  const projectFileInput = document.getElementById("projectFileInput");
+  document.getElementById("saveProjectBtn").addEventListener("click", saveProjectFile);
+  document.getElementById("openProjectBtn").addEventListener("click", () => projectFileInput.click());
+  projectFileInput.addEventListener("change", e => {
+    openProjectFile(e.target.files?.[0]);
+    e.target.value = "";
+  });
+
   // --- Import Image (Button + Global Drag & Drop + OS Clipboard Paste) ---
   const imgFileInput = document.getElementById("imgFileInput");
   document.getElementById("addImgBtn").addEventListener("click", () => imgFileInput.click());
@@ -3149,7 +3646,10 @@
     e.preventDefault(); e.stopPropagation();
     dragDepth = 0;
     dropOverlay.hidden = true;
-    if (e.dataTransfer?.files?.length) loadImageFiles(e.dataTransfer.files);
+    const droppedFiles = Array.from(e.dataTransfer?.files || []);
+    const projectFile = droppedFiles.find(f => /\.yorapaint$/i.test(f.name));
+    if (projectFile) openProjectFile(projectFile);
+    else if (droppedFiles.length) loadImageFiles(droppedFiles);
   }, true);
 
   // --- Topbar Actions (Fonts, Zoom, Undo/Redo, Export, Shutdown) ---
@@ -3300,6 +3800,8 @@
     }
 
     const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); saveProjectFile(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === "o") { e.preventDefault(); document.getElementById("projectFileInput").click(); return; }
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); doRedo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === "c") { e.preventDefault(); copySelectionOrLayer(false); return; }
@@ -3389,6 +3891,6 @@
   window.addEventListener("resize", fitZoom);
 
   // Boot!
-  initProject(1280, 720, "#ffffff");
-  loadCustomFonts();
+  initProject(1280, 720, "#ffffff", { autosave: false });
+  restoreAutosaveOnBoot().finally(() => loadCustomFonts());
 })();

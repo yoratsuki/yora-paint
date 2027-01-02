@@ -5,17 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Paint</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=1.10.0" />
+  <link rel="stylesheet" href="style.css?v=1.11.0" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.10</small></span>
+      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.11</small></span>
       <span id="canvasSizeTag" class="size-tag">1280 × 720</span>
+      <span id="autosaveStatus" class="autosave-status" title="Autosave lokal IndexedDB">Autosave aktif</span>
     </div>
 
     <div class="top-actions">
       <button id="newProjBtn" class="btn">📄 Baru</button>
+      <button id="openProjectBtn" class="btn" title="Buka proyek .yorapaint (Ctrl+O)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        Buka Proyek
+      </button>
+      <input id="projectFileInput" type="file" accept=".yorapaint,application/json" hidden />
+      <button id="saveProjectBtn" class="btn" title="Simpan proyek .yorapaint (Ctrl+S)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v14H5z"/><path d="M8 3v5h8V3M8 21v-7h8v7"/></svg>
+        Simpan Proyek
+      </button>
       <button id="addImgBtn" class="btn">🖼️ + Gambar</button>
       <input id="imgFileInput" type="file" accept="image/*" multiple hidden />
       <button id="openFontsBtn" class="btn" title="Buka folder fonts/ lalu masukkan file .ttf / .otf">🔤 Font</button>
@@ -457,6 +467,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=1.10.0"></script>
+  <script src="app.js?v=1.11.0"></script>
 </body>
 </html>
