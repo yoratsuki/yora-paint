@@ -263,6 +263,10 @@ async function handleUpscaleLayer(req, res) {
       "-s", "2",
       "-m", UPSCAYL_MODELS_DIR,
       "-n", UPSCAYL_MODEL_NAME,
+      // Tile kecil + satu proses: lebih aman untuk Vulkan RX 570 4 GB
+      // dan mencegah hasil bergaris/berkotak akibat tile otomatis.
+      "-t", "128",
+      "-j", "1:1:1",
       "-f", "png"
     ]);
     const output = fs.readFileSync(outputPath);
