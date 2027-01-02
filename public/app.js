@@ -1,4 +1,4 @@
-/* Yora Paint v1.12 — Fast Zero-Dependency Local Image & Thumbnail Editor */
+/* Yora Paint v1.13 — Fast Zero-Dependency Local Image & Thumbnail Editor */
 (() => {
   const mainCanvas = document.getElementById("mainCanvas");
   const mainCtx = mainCanvas.getContext("2d");
@@ -18,7 +18,7 @@
   const toastEl = document.getElementById("toast");
   const inlineTextEditor = document.getElementById("inlineTextEditor");
   const tfBox = document.getElementById("tfBox");
-  const APP_VERSION = "1.12";
+  const APP_VERSION = "1.13";
   let renderRafId = 0;
   function scheduleRender() {
     if (renderRafId) return;
@@ -1321,6 +1321,128 @@
 
   if (cutoutAiBtn) cutoutAiBtn.addEventListener("click", runCutoutAi);
 
+  // --- Upscale 2× upscayl-bin (server lokal, non-destruktif) ---
+  const upscaleAiBtn = document.getElementById("upscaleAiBtn");
+  const upscaleStatusEl = document.getElementById("upscaleStatus");
+  let upscaleRunning = false;
+
+  function setUpscaleStatus(message) {
+    if (!upscaleStatusEl) return;
+    upscaleStatusEl.textContent = message || "";
+    upscaleStatusEl.hidden = !message;
+  }
+
+  function syncUpscaleButton(layer = getSelectedLayer()) {
+    if (!upscaleAiBtn) return;
+    const canRun = Boolean(layer && layer.type === "raster" && layer.canvas);
+    upscaleAiBtn.disabled = upscaleRunning || !canRun;
+    upscaleAiBtn.title = canRun
+      ? "Upscale 2× layer raster terpilih (upscayl-bin lokal)"
+      : "Pilih layer raster/gambar dulu untuk Upscale 2×";
+  }
+
+  function canvasToPngBlob(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error("Gagal membuat PNG dari layer."));
+      }, "image/png");
+    });
+  }
+
+  async function blobToCanvas(blob) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      return canvas;
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  async function runUpscale2x() {
+    const sourceLayer = getSelectedLayer();
+    if (upscaleRunning) return;
+    if (!sourceLayer || sourceLayer.type !== "raster" || !sourceLayer.canvas) {
+      showToast("Pilih layer raster/gambar dulu untuk Upscale 2×.", 1800);
+      syncUpscaleButton(sourceLayer);
+      return;
+    }
+
+    closeInlineTextEditor(true);
+    upscaleRunning = true;
+    syncUpscaleButton(sourceLayer);
+    setUpscaleStatus("Meng-upscale 2×...");
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 100_000);
+    try {
+      const sourceId = sourceLayer.id;
+      const pngBlob = await canvasToPngBlob(sourceLayer.canvas);
+      const res = await fetch("/api/upscale-layer", {
+        method: "POST",
+        headers: { "Content-Type": "image/png" },
+        body: pngBlob,
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        let message = "Upscale 2× gagal.";
+        try {
+          const data = await res.json();
+          if (data?.error) message = data.error;
+        } catch (_) {}
+        throw new Error(message);
+      }
+
+      const resultCanvas = await blobToCanvas(await res.blob());
+      const currentSource = layers.find(l => l.id === sourceId);
+      if (!currentSource || currentSource.type !== "raster") {
+        throw new Error("Layer asal sudah tidak ada, hasil upscale dibatalkan.");
+      }
+
+      const sourceIndex = layers.findIndex(l => l.id === sourceId);
+      pushUndo();
+      currentSource.visible = false;
+      // Piksel hasil naik 2×, tetapi w/h visual dipertahankan persis sama.
+      // Ini setara membagi scale tampilannya dengan 2.
+      const upscaledLayer = addRasterLayerFromCanvas(resultCanvas, {
+        name: `${currentSource.name} (2×)`,
+        visible: true,
+        opacity: currentSource.opacity,
+        blur: currentSource.blur || 0,
+        blend: currentSource.blend,
+        x: currentSource.x,
+        y: currentSource.y,
+        w: currentSource.w,
+        h: currentSource.h,
+        rotation: currentSource.rotation || 0,
+        insertIndex: sourceIndex + 1,
+        cloneCanvas: false
+      });
+      markProjectDirty();
+      setUpscaleStatus("");
+      showToast(`Upscale 2× selesai: ${upscaledLayer.name}`, 2200);
+    } catch (err) {
+      const message = err?.name === "AbortError"
+        ? "Upscale melewati batas waktu. Coba lagi dengan layer yang lebih kecil."
+        : (err?.message || "Upscale 2× gagal.");
+      console.error("Upscale 2× gagal:", err);
+      setUpscaleStatus(message);
+      showToast(message, 3600);
+    } finally {
+      clearTimeout(timeoutId);
+      upscaleRunning = false;
+      syncUpscaleButton();
+    }
+  }
+
+  if (upscaleAiBtn) upscaleAiBtn.addEventListener("click", runUpscale2x);
+
+
+
   // --- Inline Live Text Editor (Langsung Ketik di Atas Kanvas!) ---
   function syncInlineEditorGeometry(l) {
     if (!l || editingTextId !== l.id) return;
@@ -2427,6 +2549,7 @@
   function syncToolUI() {
     const l = getSelectedLayer();
     syncCutoutButton(l);
+    syncUpscaleButton(l);
     document.getElementById("layerBlendSelect").value = l ? (l.blend || "source-over") : "source-over";
     document.getElementById("layerOpacitySlider").value = l ? (l.opacity ?? 100) : 100;
     document.getElementById("layerOpacityVal").textContent = `${l ? (l.opacity ?? 100) : 100}%`;
@@ -3943,7 +4066,28 @@
     renderOverlay();
   }, { passive: false });
 
-  function exportImage(format) {
+  function formatFileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+  }
+
+  function thumbnailSizeNote(bytes) {
+    return bytes > 2 * 1024 * 1024
+      ? " Catatan: ukurannya di atas batas thumbnail YouTube 2 MB."
+      : "";
+  }
+
+  function downloadBlob(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.download = fileName;
+    a.href = url;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportImage(format) {
     closeInlineTextEditor(true);
     const out = document.createElement("canvas");
     out.width = docW;
@@ -3952,11 +4096,57 @@
     const mime = format === "jpeg" ? "image/jpeg" : "image/png";
     const ext = format === "jpeg" ? "jpg" : "png";
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const a = document.createElement("a");
-    a.download = `yora_paint_${stamp}.${ext}`;
-    a.href = out.toDataURL(mime, 0.95);
-    a.click();
-    showToast(`⬇️ Exported ${a.download}!`);
+    const fileName = `yora_paint_${stamp}.${ext}`;
+
+    const originalBlob = await new Promise((resolve, reject) => {
+      out.toBlob(blob => {
+        if (blob) resolve(blob);
+        else reject(new Error("Gagal membuat file ekspor."));
+      }, mime, 0.95);
+    }).catch(err => {
+      showToast(err.message, 2600);
+      return null;
+    });
+    if (!originalBlob) return;
+
+    if (format !== "png") {
+      downloadBlob(originalBlob, fileName);
+      showToast(`Exported ${fileName} (${formatFileSize(originalBlob.size)}).${thumbnailSizeNote(originalBlob.size)}`, 3200);
+      return;
+    }
+
+    showToast("Mengoptimasi PNG...", 1600);
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 100_000);
+      let res;
+      try {
+        res = await fetch("/api/optimize-png", {
+          method: "POST",
+          headers: { "Content-Type": "image/png" },
+          body: originalBlob,
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (!res.ok) throw new Error("oxipng tidak tersedia atau gagal.");
+      const optimizedBlob = await res.blob();
+      if (!optimizedBlob.size || optimizedBlob.type !== "image/png") {
+        throw new Error("Hasil optimasi PNG tidak valid.");
+      }
+      downloadBlob(optimizedBlob, fileName);
+      showToast(
+        `PNG dioptimasi: ${formatFileSize(originalBlob.size)} -> ${formatFileSize(optimizedBlob.size)}.${thumbnailSizeNote(optimizedBlob.size)}`,
+        3600
+      );
+    } catch (_) {
+      downloadBlob(originalBlob, fileName);
+      showToast(
+        `Exported ${fileName} (${formatFileSize(originalBlob.size)}).${thumbnailSizeNote(originalBlob.size)}`,
+        3200
+      );
+    }
   }
   document.getElementById("exportPngBtn").addEventListener("click", () => exportImage("png"));
   document.getElementById("exportJpgBtn").addEventListener("click", () => exportImage("jpeg"));

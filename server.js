@@ -1,6 +1,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const { execFile } = require("child_process");
 
 const PORT = 3458;
@@ -110,6 +111,176 @@ function serveFile(req, res, filePath, cacheControl) {
   return fs.createReadStream(filePath).pipe(res);
 }
 
+
+const MAX_TOOL_BODY_BYTES = 40 * 1024 * 1024;
+const TOOL_TIMEOUT_MS = 90_000;
+const OXIPNG_PATH = process.env.YORA_OXIPNG_PATH ||
+  path.join(__dirname, "tools", "oxipng", "oxipng.exe");
+const UPSCAYL_PATH = process.env.YORA_UPSCAYL_PATH ||
+  path.join(__dirname, "tools", "upscayl", "upscayl-bin.exe");
+const UPSCAYL_MODELS_DIR = process.env.YORA_UPSCAYL_MODELS_DIR ||
+  path.join(__dirname, "tools", "upscayl", "models");
+const UPSCAYL_MODEL_NAME = "realesr-animevideov3-x2";
+let upscaleJobActive = false;
+
+function readRequestBody(req, limit = MAX_TOOL_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on("data", chunk => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > limit) {
+        settled = true;
+        const err = new Error("File terlalu besar (maksimal 40 MB).");
+        err.status = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!settled) resolve(Buffer.concat(chunks));
+    });
+    req.on("error", err => {
+      if (!settled) reject(err);
+    });
+  });
+}
+
+function isPngBuffer(buffer) {
+  return buffer.length >= 8 &&
+    buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+    buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a;
+}
+
+function runTool(file, args) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, {
+      timeout: TOOL_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true
+    }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+  });
+}
+
+function sendPng(res, buffer, originalSize) {
+  res.writeHead(200, {
+    "Content-Type": "image/png",
+    "Content-Length": buffer.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Original-Size": String(originalSize),
+    "X-Result-Size": String(buffer.length)
+  });
+  res.end(buffer);
+}
+
+async function handleOptimizePng(req, res) {
+  if (!fs.existsSync(OXIPNG_PATH)) {
+    return sendJson(res, 404, {
+      ok: false,
+      code: "OXIPNG_NOT_FOUND",
+      error: "oxipng.exe belum ada di tools/oxipng/."
+    });
+  }
+
+  let tempDir = null;
+  try {
+    const input = await readRequestBody(req);
+    if (!isPngBuffer(input)) {
+      return sendJson(res, 400, { ok: false, error: "Body harus berupa file PNG." });
+    }
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "yora-paint-oxipng-"));
+    const inputPath = path.join(tempDir, "input.png");
+    const outputPath = path.join(tempDir, "output.png");
+    fs.writeFileSync(inputPath, input);
+    await runTool(OXIPNG_PATH, ["-o", "2", "--strip", "safe", "--out", outputPath, inputPath]);
+    const output = fs.readFileSync(outputPath);
+    if (!isPngBuffer(output)) throw new Error("Output oxipng bukan PNG valid.");
+    return sendPng(res, output, input.length);
+  } catch (err) {
+    const status = err.status || (err.killed ? 504 : 500);
+    return sendJson(res, status, {
+      ok: false,
+      code: err.killed ? "OXIPNG_TIMEOUT" : "OXIPNG_FAILED",
+      error: err.killed ? "Optimasi PNG melewati batas 90 detik." : (err.message || "Optimasi PNG gagal.")
+    });
+  } finally {
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function handleUpscaleLayer(req, res) {
+  const modelParam = path.join(UPSCAYL_MODELS_DIR, `${UPSCAYL_MODEL_NAME}.param`);
+  const modelBin = path.join(UPSCAYL_MODELS_DIR, `${UPSCAYL_MODEL_NAME}.bin`);
+  if (!fs.existsSync(UPSCAYL_PATH)) {
+    return sendJson(res, 404, {
+      ok: false,
+      code: "UPSCAYL_NOT_FOUND",
+      error: "upscayl-bin.exe belum ada di tools/upscayl/."
+    });
+  }
+  if (!fs.existsSync(modelParam) || !fs.existsSync(modelBin)) {
+    return sendJson(res, 404, {
+      ok: false,
+      code: "UPSCAYL_MODEL_NOT_FOUND",
+      error: "Model realesr-animevideov3-x2 belum lengkap di tools/upscayl/models/."
+    });
+  }
+  if (upscaleJobActive) {
+    return sendJson(res, 409, {
+      ok: false,
+      code: "UPSCAYL_BUSY",
+      error: "Upscale lain masih berjalan. Tunggu sampai selesai dulu."
+    });
+  }
+
+  upscaleJobActive = true;
+  let tempDir = null;
+  try {
+    const input = await readRequestBody(req);
+    if (!isPngBuffer(input)) {
+      return sendJson(res, 400, { ok: false, error: "Body harus berupa file PNG." });
+    }
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "yora-paint-upscayl-"));
+    const inputPath = path.join(tempDir, "input.png");
+    const outputPath = path.join(tempDir, "output.png");
+    fs.writeFileSync(inputPath, input);
+    await runTool(UPSCAYL_PATH, [
+      "-i", inputPath,
+      "-o", outputPath,
+      "-s", "2",
+      "-m", UPSCAYL_MODELS_DIR,
+      "-n", UPSCAYL_MODEL_NAME,
+      "-f", "png"
+    ]);
+    const output = fs.readFileSync(outputPath);
+    if (!isPngBuffer(output)) throw new Error("Output upscayl-bin bukan PNG valid.");
+    return sendPng(res, output, input.length);
+  } catch (err) {
+    const status = err.status || (err.killed ? 504 : 500);
+    return sendJson(res, status, {
+      ok: false,
+      code: err.killed ? "UPSCAYL_TIMEOUT" : "UPSCAYL_FAILED",
+      error: err.killed ? "Upscale melewati batas 90 detik." : (err.message || "Upscale gagal.")
+    });
+  } finally {
+    upscaleJobActive = false;
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
 
@@ -126,7 +297,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === "/api/ping" && req.method === "GET") {
-    return sendJson(res, 200, { ok: true, app: "Yora Paint", version: "1.12" });
+    return sendJson(res, 200, { ok: true, app: "Yora Paint", version: "1.13" });
   }
 
   if (pathname === "/api/shutdown" && req.method === "POST") {
@@ -148,6 +319,16 @@ const server = http.createServer((req, res) => {
       : process.platform === "darwin" ? "open" : "xdg-open";
     execFile(opener, [FONTS_DIR], () => {});
     return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === "/api/optimize-png" && req.method === "POST") {
+    handleOptimizePng(req, res);
+    return;
+  }
+
+  if (pathname === "/api/upscale-layer" && req.method === "POST") {
+    handleUpscaleLayer(req, res);
+    return;
   }
 
   if (pathname.startsWith("/api/")) {
@@ -188,6 +369,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Paint v1.12 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Paint v1.13 aktif di: http://localhost:${PORT}`);
   console.log(`  Folder Custom Fonts : ${FONTS_DIR}\n`);
 });

@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Paint</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=1.12.0" />
+  <link rel="stylesheet" href="style.css?v=1.13.0" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.12</small></span>
+      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.13</small></span>
       <span id="canvasSizeTag" class="size-tag">1280 × 720</span>
       <span id="autosaveStatus" class="autosave-status" title="Autosave lokal IndexedDB">Autosave aktif</span>
     </div>
@@ -246,6 +246,11 @@
           Cut-Out AI
         </button>
         <div id="cutoutStatus" class="cutout-status" aria-live="polite" hidden></div>
+        <button id="upscaleAiBtn" class="btn cyan cutout-btn" title="Upscale 2× layer raster terpilih (upscayl-bin lokal)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5M3 3l6 6M21 3l-6 6M3 21l6-6M21 21l-6-6"/></svg>
+          Upscale 2×
+        </button>
+        <div id="upscaleStatus" class="cutout-status" aria-live="polite" hidden></div>
       </div>
 
       <div id="layerList" class="layer-list"></div>
@@ -472,6 +477,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=1.12.0"></script>
+  <script src="app.js?v=1.13.0"></script>
 </body>
 </html>
