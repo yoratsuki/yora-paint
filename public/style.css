@@ -72,9 +72,33 @@ body {
 .btn.tiny { padding: 3px 7px; font-size: 11.5px; }
 .btn.small { padding: 5px 11px; font-size: 12px; }
 .btn.active-btn { background: var(--accent); border-color: var(--accent); color: #fff; }
-
+.btn svg {
+  width: 14px; height: 14px; flex-shrink: 0;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.autosave-status { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .zoom-group { display: inline-flex; align-items: center; gap: 4px; }
 .zoom-val { min-width: 38px; text-align: center; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Topbar kompak untuk viewport sempit: tetap satu baris tanpa scrollbar horizontal. */
+@media (max-width: 1279px) {
+  .topbar { padding: 5px 8px; gap: 6px; }
+  .brand { gap: 6px; }
+  .logo { font-size: 12.5px; white-space: nowrap; }
+  .size-tag, .autosave-status { display: none; }
+  .top-actions { gap: 3px; overflow-x: visible; }
+  .sep { margin: 0 1px; }
+  .btn { padding: 4px 6px; font-size: 11px; gap: 4px; }
+  .btn.icon-btn { padding: 4px 6px; }
+  .zoom-group { gap: 2px; }
+  .zoom-val { min-width: 32px; font-size: 11px; }
+}
+@media (max-width: 1100px) {
+  /* Label proyek panjang menjadi ikon saja; title tombol tetap menjelaskan fungsinya. */
+  #openProjectBtn, #saveProjectBtn { font-size: 0; gap: 0; padding: 5px 7px; }
+  #openProjectBtn svg, #saveProjectBtn svg { width: 15px; height: 15px; }
+}
 
 /* Context Options Bar */
 .options-bar {
