@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Paint</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=1.11.0" />
+  <link rel="stylesheet" href="style.css?v=1.12.0" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.11</small></span>
+      <span class="logo">🎨 Yora Paint <small style="color:#38BDF8;font-weight:600">v1.12</small></span>
       <span id="canvasSizeTag" class="size-tag">1280 × 720</span>
       <span id="autosaveStatus" class="autosave-status" title="Autosave lokal IndexedDB">Autosave aktif</span>
     </div>
@@ -241,6 +241,11 @@
           <input id="layerBlurSlider" type="range" min="0" max="40" step="0.5" value="0" />
           <span id="layerBlurVal" class="ctl-val">0px</span>
         </label>
+        <button id="cutoutAiBtn" class="btn cyan cutout-btn" title="Cut-out karakter anime/manga dari layer raster terpilih (ISNet lokal)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8.5 20 20M8.5 15.5 20 4"/></svg>
+          Cut-Out AI
+        </button>
+        <div id="cutoutStatus" class="cutout-status" aria-live="polite" hidden></div>
       </div>
 
       <div id="layerList" class="layer-list"></div>
@@ -467,6 +472,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="app.js?v=1.11.0"></script>
+  <script src="app.js?v=1.12.0"></script>
 </body>
 </html>

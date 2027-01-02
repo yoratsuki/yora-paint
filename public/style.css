@@ -312,6 +312,9 @@ body {
 .opacity-ctl .ctl-name { width: 44px; flex-shrink: 0; color: var(--text); font-weight: 500; }
 .opacity-ctl input { flex: 1; min-width: 40px; accent-color: var(--cyan); }
 .opacity-ctl .ctl-val { width: 34px; text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cutout-btn { justify-content: center; width: 100%; margin-top: 2px; }
+.cutout-status { font-size: 11px; line-height: 1.35; color: #67e8f9; }
 
 .layer-list {
   flex: 1 1 0%;

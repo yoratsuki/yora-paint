@@ -126,7 +126,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === "/api/ping" && req.method === "GET") {
-    return sendJson(res, 200, { ok: true, app: "Yora Paint", version: "1.11" });
+    return sendJson(res, 200, { ok: true, app: "Yora Paint", version: "1.12" });
   }
 
   if (pathname === "/api/shutdown" && req.method === "POST") {
@@ -188,6 +188,6 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Paint v1.11 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Paint v1.12 aktif di: http://localhost:${PORT}`);
   console.log(`  Folder Custom Fonts : ${FONTS_DIR}\n`);
 });
