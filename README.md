@@ -36,7 +36,7 @@
 - **Local Custom Fonts**: Drop `.ttf`, `.otf`, `.woff`, or `.woff2` files into `fonts/`, hit refresh (`↻`), and use them right away (served with browser caching).
 - **AI Cut-Out (ISNet-anime, local)**: Select a raster layer and click **Cut-Out AI** to create a non-destructive character cut-out layer directly above it while hiding the original. Inference runs lazily in a Web Worker with ONNX Runtime Web (WebGPU first, automatic WASM fallback; single-thread WASM when the local server is not cross-origin isolated). Requires local files that are intentionally not committed to Git: `models/isnetis.onnx` and `public/vendor/onnxruntime-web/`.
 - **Project Save/Load + Autosave**: Save editable projects as `.yorapaint` JSON (`schemaVersion: 1`) with canvas size/background, raster PNG data, text properties, transforms, opacity, effects, visibility, and layer order. The latest project also autosaves to IndexedDB (debounced, raster layers stored as PNG blobs) and is restored automatically on refresh; choosing a new canvas preset replaces the autosave.
-- **Upscale 2× (upscayl-bin, local)**: Select a raster layer and click **Upscale 2×** to create a non-destructive doubled-resolution layer directly above it while preserving its visual position, size, rotation, and opacity; the original is hidden. Requires local `tools/upscayl/upscayl-bin.exe` plus `tools/upscayl/models/realesr-animevideov3-x2.param/.bin` (not committed to Git). Only one upscale job runs at a time, with conservative 128px tiles and single-process threading for 4 GB Vulkan GPUs.
+- **Upscale 2× (RealCUGAN, local)**: Select a raster layer and click **Upscale 2×** to create a non-destructive doubled-resolution layer directly above it while preserving its visual position, size, rotation, and opacity; the original is hidden. Requires the local RealCUGAN package extracted under `tools/realcugan/` (binary plus `models-pro`, not committed to Git). Only one upscale job runs at a time, with conservative 128px tiles and single-process threading for 4 GB Vulkan GPUs.
 - **Quick Export**: Export directly to **PNG** or **JPG** from the topbar. PNG export is losslessly optimized with local `tools/oxipng/oxipng.exe` (`-o 2 --strip safe`) when available, with automatic fallback to the original PNG and a toast showing before/after size. Exports over YouTube's 2 MB thumbnail limit get a lightweight warning.
 
 ---
@@ -134,7 +134,7 @@ yora-paint/
 | `GET` | `/api/fonts` | List available fonts in `fonts/` |
 | `POST` | `/api/open-fonts` | Open local `fonts/` folder in OS file manager |
 | `POST` | `/api/optimize-png` | Optimize a PNG body with local oxipng (40 MB limit, 90s timeout) |
-| `POST` | `/api/upscale-layer` | Upscale a PNG body 2× with local upscayl-bin (40 MB limit, 90s timeout, one job at a time) |
+| `POST` | `/api/upscale-layer` | Upscale a PNG body 2× with local RealCUGAN models-pro (40 MB limit, 90s timeout, one job at a time) |
 | `POST` | `/api/shutdown` | Gracefully stop the local server |
 
 ---

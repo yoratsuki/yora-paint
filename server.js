@@ -116,12 +116,26 @@ const MAX_TOOL_BODY_BYTES = 40 * 1024 * 1024;
 const TOOL_TIMEOUT_MS = 90_000;
 const OXIPNG_PATH = process.env.YORA_OXIPNG_PATH ||
   path.join(__dirname, "tools", "oxipng", "oxipng.exe");
-const UPSCAYL_PATH = process.env.YORA_UPSCAYL_PATH ||
-  path.join(__dirname, "tools", "upscayl", "upscayl-bin.exe");
-const UPSCAYL_MODELS_DIR = process.env.YORA_UPSCAYL_MODELS_DIR ||
-  path.join(__dirname, "tools", "upscayl", "models");
-const UPSCAYL_MODEL_NAME = "realesr-animevideov3-x2";
+const REALCUGAN_ROOT = path.join(__dirname, "tools", "realcugan");
+const REALCUGAN_PATH = process.env.YORA_REALCUGAN_PATH || null;
+const REALCUGAN_MODELS_DIR = process.env.YORA_REALCUGAN_MODELS_DIR || null;
 let upscaleJobActive = false;
+
+function findLocalTool(root, wantedName, wantDirectory = false, depth = 0) {
+  if (depth > 4 || !fs.existsSync(root)) return null;
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { return null; }
+  for (const entry of entries) {
+    const full = path.join(root, entry.name);
+    if (entry.name === wantedName && (wantDirectory ? entry.isDirectory() : entry.isFile())) return full;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const found = findLocalTool(path.join(root, entry.name), wantedName, wantDirectory, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
 
 function readRequestBody(req, limit = MAX_TOOL_BODY_BYTES) {
   return new Promise((resolve, reject) => {
@@ -222,26 +236,28 @@ async function handleOptimizePng(req, res) {
 }
 
 async function handleUpscaleLayer(req, res) {
-  const modelParam = path.join(UPSCAYL_MODELS_DIR, `${UPSCAYL_MODEL_NAME}.param`);
-  const modelBin = path.join(UPSCAYL_MODELS_DIR, `${UPSCAYL_MODEL_NAME}.bin`);
-  if (!fs.existsSync(UPSCAYL_PATH)) {
+  const realcuganPath = REALCUGAN_PATH ||
+    findLocalTool(REALCUGAN_ROOT, "realcugan-ncnn-vulkan.exe");
+  const modelsDir = REALCUGAN_MODELS_DIR ||
+    findLocalTool(REALCUGAN_ROOT, "models-pro", true);
+  if (!realcuganPath || !fs.existsSync(realcuganPath)) {
     return sendJson(res, 404, {
       ok: false,
-      code: "UPSCAYL_NOT_FOUND",
-      error: "upscayl-bin.exe belum ada di tools/upscayl/."
+      code: "REALCUGAN_NOT_FOUND",
+      error: "realcugan-ncnn-vulkan.exe belum ada di tools/realcugan/."
     });
   }
-  if (!fs.existsSync(modelParam) || !fs.existsSync(modelBin)) {
+  if (!modelsDir || !fs.existsSync(modelsDir)) {
     return sendJson(res, 404, {
       ok: false,
-      code: "UPSCAYL_MODEL_NOT_FOUND",
-      error: "Model realesr-animevideov3-x2 belum lengkap di tools/upscayl/models/."
+      code: "REALCUGAN_MODEL_NOT_FOUND",
+      error: "Folder model models-pro belum ada di tools/realcugan/."
     });
   }
   if (upscaleJobActive) {
     return sendJson(res, 409, {
       ok: false,
-      code: "UPSCAYL_BUSY",
+      code: "REALCUGAN_BUSY",
       error: "Upscale lain masih berjalan. Tunggu sampai selesai dulu."
     });
   }
@@ -253,30 +269,30 @@ async function handleUpscaleLayer(req, res) {
     if (!isPngBuffer(input)) {
       return sendJson(res, 400, { ok: false, error: "Body harus berupa file PNG." });
     }
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "yora-paint-upscayl-"));
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "yora-paint-realcugan-"));
     const inputPath = path.join(tempDir, "input.png");
     const outputPath = path.join(tempDir, "output.png");
     fs.writeFileSync(inputPath, input);
-    await runTool(UPSCAYL_PATH, [
+    // RealCUGAN models-pro terbukti normal di RX 570; model
+    // realesr-animevideov3-x2 menghasilkan tile hijau/kuning rusak.
+    await runTool(realcuganPath, [
       "-i", inputPath,
       "-o", outputPath,
       "-s", "2",
-      "-m", UPSCAYL_MODELS_DIR,
-      "-n", UPSCAYL_MODEL_NAME,
-      // Tile kecil + satu proses: lebih aman untuk Vulkan RX 570 4 GB
-      // dan mencegah hasil bergaris/berkotak akibat tile otomatis.
+      "-n", "-1",
+      "-m", modelsDir,
       "-t", "128",
       "-j", "1:1:1",
       "-f", "png"
     ]);
     const output = fs.readFileSync(outputPath);
-    if (!isPngBuffer(output)) throw new Error("Output upscayl-bin bukan PNG valid.");
+    if (!isPngBuffer(output)) throw new Error("Output RealCUGAN bukan PNG valid.");
     return sendPng(res, output, input.length);
   } catch (err) {
     const status = err.status || (err.killed ? 504 : 500);
     return sendJson(res, status, {
       ok: false,
-      code: err.killed ? "UPSCAYL_TIMEOUT" : "UPSCAYL_FAILED",
+      code: err.killed ? "REALCUGAN_TIMEOUT" : "REALCUGAN_FAILED",
       error: err.killed ? "Upscale melewati batas 90 detik." : (err.message || "Upscale gagal.")
     });
   } finally {

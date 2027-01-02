@@ -1321,7 +1321,7 @@
 
   if (cutoutAiBtn) cutoutAiBtn.addEventListener("click", runCutoutAi);
 
-  // --- Upscale 2× upscayl-bin (server lokal, non-destruktif) ---
+  // --- Upscale 2× RealCUGAN (server lokal, non-destruktif) ---
   const upscaleAiBtn = document.getElementById("upscaleAiBtn");
   const upscaleStatusEl = document.getElementById("upscaleStatus");
   let upscaleRunning = false;
@@ -1337,7 +1337,7 @@
     const canRun = Boolean(layer && layer.type === "raster" && layer.canvas);
     upscaleAiBtn.disabled = upscaleRunning || !canRun;
     upscaleAiBtn.title = canRun
-      ? "Upscale 2× layer raster terpilih (upscayl-bin lokal)"
+      ? "Upscale 2× layer raster terpilih (RealCUGAN lokal)"
       : "Pilih layer raster/gambar dulu untuk Upscale 2×";
   }
 
