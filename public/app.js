@@ -1,4 +1,4 @@
-/* Yora Paint v1.11 — Fast Zero-Dependency Local Image & Thumbnail Editor */
+/* Yora Paint v1.12 — Fast Zero-Dependency Local Image & Thumbnail Editor */
 (() => {
   const mainCanvas = document.getElementById("mainCanvas");
   const mainCtx = mainCanvas.getContext("2d");
@@ -18,7 +18,7 @@
   const toastEl = document.getElementById("toast");
   const inlineTextEditor = document.getElementById("inlineTextEditor");
   const tfBox = document.getElementById("tfBox");
-  const APP_VERSION = "1.11";
+  const APP_VERSION = "1.12";
   let renderRafId = 0;
   function scheduleRender() {
     if (renderRafId) return;
@@ -1144,6 +1144,183 @@
   });
   window.addEventListener("pagehide", () => { flushAutosave(); });
 
+  // --- AI Cut-Out ISNet-anime (Web Worker, lazy-load, non-destruktif) ---
+  const cutoutAiBtn = document.getElementById("cutoutAiBtn");
+  const cutoutStatusEl = document.getElementById("cutoutStatus");
+  let aiWorker = null;
+  let cutoutRunning = false;
+  let cutoutRequestSeq = 0;
+  const cutoutPending = new Map();
+
+  function setCutoutStatus(message) {
+    if (!cutoutStatusEl) return;
+    cutoutStatusEl.textContent = message || "";
+    cutoutStatusEl.hidden = !message;
+  }
+
+  function syncCutoutButton(layer = getSelectedLayer()) {
+    if (!cutoutAiBtn) return;
+    const canRun = Boolean(layer && layer.type === "raster" && layer.canvas);
+    cutoutAiBtn.disabled = cutoutRunning || !canRun;
+    cutoutAiBtn.title = canRun
+      ? "Cut-out karakter anime/manga dari layer raster terpilih (ISNet lokal)"
+      : "Pilih layer raster/gambar dulu untuk Cut-Out AI";
+  }
+
+  async function headOk(url) {
+    try {
+      const res = await fetch(url, { method: "HEAD", cache: "no-store" });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function precheckCutoutFiles() {
+    if (!(await headOk("/models/isnetis.onnx"))) {
+      throw new Error("Model ISNet belum ada. Taruh file isnetis.onnx di folder models/ lalu coba lagi.");
+    }
+    const hasWebGpuBundle = await headOk("/vendor/onnxruntime-web/ort.webgpu.min.js");
+    const hasWasmBundle = hasWebGpuBundle || await headOk("/vendor/onnxruntime-web/ort.wasm.min.js");
+    if (!hasWasmBundle) {
+      throw new Error("ONNX Runtime Web belum ada di public/vendor/onnxruntime-web/.");
+    }
+  }
+
+  function ensureAiWorker() {
+    if (aiWorker) return aiWorker;
+    aiWorker = new Worker(`ai-worker.js?v=${APP_VERSION}`);
+    aiWorker.onmessage = event => {
+      const message = event.data || {};
+      const pending = cutoutPending.get(message.id);
+      if (!pending) return;
+      if (message.type === "status") {
+        setCutoutStatus(message.message);
+      } else if (message.type === "result") {
+        cutoutPending.delete(message.id);
+        pending.resolve(message);
+      } else if (message.type === "error") {
+        cutoutPending.delete(message.id);
+        pending.reject(new Error(message.message || "Cut-Out AI gagal diproses."));
+      }
+    };
+    aiWorker.onerror = event => {
+      const error = new Error(event.message || "AI Worker gagal dijalankan.");
+      for (const pending of cutoutPending.values()) pending.reject(error);
+      cutoutPending.clear();
+      aiWorker.terminate();
+      aiWorker = null;
+    };
+    return aiWorker;
+  }
+
+  function makeIsnetLetterbox(sourceCanvas) {
+    const size = 1024;
+    const scale = Math.min(size / sourceCanvas.width, size / sourceCanvas.height);
+    const width = Math.max(1, Math.round(sourceCanvas.width * scale));
+    const height = Math.max(1, Math.round(sourceCanvas.height * scale));
+    const x = Math.floor((size - width) / 2);
+    const y = Math.floor((size - height) / 2);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(sourceCanvas, x, y, width, height);
+    return {
+      pixels: ctx.getImageData(0, 0, size, size).data,
+      letterbox: { x, y, width, height }
+    };
+  }
+
+  async function runCutoutAi() {
+    const sourceLayer = getSelectedLayer();
+    if (cutoutRunning) return;
+    if (!sourceLayer || sourceLayer.type !== "raster" || !sourceLayer.canvas) {
+      showToast("Pilih layer raster/gambar dulu untuk Cut-Out AI.", 1800);
+      syncCutoutButton(sourceLayer);
+      return;
+    }
+
+    closeInlineTextEditor(true);
+    cutoutRunning = true;
+    syncCutoutButton(sourceLayer);
+    setCutoutStatus("Memuat model ISNet...");
+
+    try {
+      await precheckCutoutFiles();
+      const sourceId = sourceLayer.id;
+      const sourceWidth = sourceLayer.canvas.width;
+      const sourceHeight = sourceLayer.canvas.height;
+      const { pixels, letterbox } = makeIsnetLetterbox(sourceLayer.canvas);
+      const worker = ensureAiWorker();
+      const id = ++cutoutRequestSeq;
+      const result = await new Promise((resolve, reject) => {
+        cutoutPending.set(id, { resolve, reject });
+        worker.postMessage({
+          type: "cutout",
+          id,
+          width: sourceWidth,
+          height: sourceHeight,
+          letterbox,
+          pixels: pixels.buffer
+        }, [pixels.buffer]);
+      });
+
+      const currentSource = layers.find(l => l.id === sourceId);
+      if (!currentSource || currentSource.type !== "raster") {
+        throw new Error("Layer asal sudah tidak ada, hasil cut-out dibatalkan.");
+      }
+      const alpha = new Uint8ClampedArray(result.alpha);
+      if (result.width !== sourceWidth || result.height !== sourceHeight ||
+          alpha.length !== sourceWidth * sourceHeight) {
+        throw new Error("Hasil mask Cut-Out AI tidak cocok dengan ukuran layer.");
+      }
+
+      const resultCanvas = cloneCanvas(currentSource.canvas);
+      const resultCtx = resultCanvas.getContext("2d", { willReadFrequently: true });
+      const imageData = resultCtx.getImageData(0, 0, sourceWidth, sourceHeight);
+      for (let i = 0; i < alpha.length; i++) {
+        const p = i * 4 + 3;
+        imageData.data[p] = Math.round(imageData.data[p] * (alpha[i] / 255));
+      }
+      resultCtx.putImageData(imageData, 0, 0);
+
+      const sourceIndex = layers.findIndex(l => l.id === sourceId);
+      pushUndo();
+      currentSource.visible = false;
+      const cutoutLayer = addRasterLayerFromCanvas(resultCanvas, {
+        name: `${currentSource.name} (Cut-Out)`,
+        visible: true,
+        opacity: currentSource.opacity,
+        blur: currentSource.blur || 0,
+        blend: currentSource.blend,
+        x: currentSource.x,
+        y: currentSource.y,
+        w: currentSource.w,
+        h: currentSource.h,
+        rotation: currentSource.rotation || 0,
+        insertIndex: sourceIndex + 1,
+        cloneCanvas: false
+      });
+      markProjectDirty();
+      setCutoutStatus("");
+      showToast(`Cut-Out AI selesai (${result.provider || "wasm"}): ${cutoutLayer.name}`, 2200);
+    } catch (err) {
+      console.error("Cut-Out AI gagal:", err);
+      setCutoutStatus(err?.message || "Cut-Out AI gagal diproses.");
+      showToast(err?.message || "Cut-Out AI gagal diproses.", 3600);
+    } finally {
+      cutoutRunning = false;
+      syncCutoutButton();
+    }
+  }
+
+  if (cutoutAiBtn) cutoutAiBtn.addEventListener("click", runCutoutAi);
+
   // --- Inline Live Text Editor (Langsung Ketik di Atas Kanvas!) ---
   function syncInlineEditorGeometry(l) {
     if (!l || editingTextId !== l.id) return;
@@ -2249,6 +2426,7 @@
 
   function syncToolUI() {
     const l = getSelectedLayer();
+    syncCutoutButton(l);
     document.getElementById("layerBlendSelect").value = l ? (l.blend || "source-over") : "source-over";
     document.getElementById("layerOpacitySlider").value = l ? (l.opacity ?? 100) : 100;
     document.getElementById("layerOpacityVal").textContent = `${l ? (l.opacity ?? 100) : 100}%`;
